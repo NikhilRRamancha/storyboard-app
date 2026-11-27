@@ -1,0 +1,1 @@
+ALTER TABLE "characters" ADD COLUMN "category" varchar(20) DEFAULT 'supporting' NOT NULL;

@@ -1,0 +1,602 @@
+import { useRef, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from 'react'
+import { apiRequest } from '../lib/api'
+import type { CharacterCategory, CharacterRecord, SceneRecord, ScriptRecord } from '../types/script'
+
+const characterCategories: { value: CharacterCategory; title: string }[] = [
+  { value: 'main', title: 'Main characters' },
+  { value: 'supporting', title: 'Supporting characters' },
+  { value: 'background', title: 'Background characters' },
+]
+
+function CharacterCategorySelect({
+  character,
+  onUpdated,
+}: {
+  character: CharacterRecord
+  onUpdated: (character: CharacterRecord) => void
+}) {
+  const [isSaving, setIsSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  const updateCategory = async (category: CharacterCategory) => {
+    if (category === character.category || isSaving) return
+    setIsSaving(true)
+    setError('')
+    try {
+      const updated = await apiRequest<CharacterRecord>(`/api/characters/${character.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ category }),
+      })
+      onUpdated(updated)
+    } catch (updateError) {
+      setError(updateError instanceof Error ? updateError.message : 'Character category could not be updated.')
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  return (
+    <label className="character-category-control">
+      <span>CATEGORY</span>
+      <select
+        aria-label={`Category for ${character.name}`}
+        value={character.category}
+        disabled={isSaving}
+        onChange={(event) => {
+          const category = characterCategories.find((item) => item.value === event.target.value)
+          if (category) void updateCategory(category.value)
+        }}
+      >
+        {characterCategories.map((category) => <option value={category.value} key={category.value}>{category.title}</option>)}
+      </select>
+      {error && <small role="alert">{error}</small>}
+    </label>
+  )
+}
+
+function CharacterCategorySections({
+  characters,
+  renderCharacter,
+}: {
+  characters: CharacterRecord[]
+  renderCharacter: (character: CharacterRecord) => ReactNode
+}) {
+  return (
+    <div className="character-category-sections">
+      {characterCategories.map((category) => {
+        const categoryCharacters = characters.filter((character) => character.category === category.value)
+        return (
+          <section className="character-category-section" key={category.value}>
+            <h4>{category.title}<span>{categoryCharacters.length}</span></h4>
+            {categoryCharacters.length > 0
+              ? <div className="character-grid">{categoryCharacters.map(renderCharacter)}</div>
+              : <p className="character-empty">No {category.title.toLowerCase()} yet.</p>}
+          </section>
+        )
+      })}
+    </div>
+  )
+}
+
+type CharacterBoardModalProps = {
+  script: ScriptRecord
+  episodeId?: string
+  scene?: SceneRecord
+  characters: CharacterRecord[]
+  isLoading: boolean
+  loadError: string
+  onCharactersChange: Dispatch<SetStateAction<CharacterRecord[]>>
+  onClose: () => void
+  onSceneCharactersChange: (sceneId: string, characterIds: string[]) => void
+}
+
+type AssetType = 'photo' | 'voice'
+
+type CharacterListPageProps = {
+  script: ScriptRecord
+  episodeId?: string
+  characters: CharacterRecord[]
+  isLoading: boolean
+  loadError: string
+  onCharacterUpdated: (character: CharacterRecord) => void
+}
+
+export function CharacterListPage({
+  script,
+  episodeId,
+  characters,
+  isLoading,
+  loadError,
+  onCharacterUpdated,
+}: CharacterListPageProps) {
+  const isDramaEpisode = script.projectType === 'drama' && Boolean(episodeId)
+  const parentCharacters = characters.filter((character) => character.episodeId === null)
+  const episodeCharacters = characters.filter((character) => character.episodeId === episodeId && character.episodeId !== null)
+  const groups = isDramaEpisode
+    ? [
+        { title: 'SHARED ACROSS EPISODES', characters: parentCharacters },
+        { title: 'THIS EPISODE', characters: episodeCharacters },
+      ]
+    : [{ title: script.projectType === 'drama' ? 'DRAMA-WIDE CHARACTERS' : 'CHARACTERS', characters }]
+
+  const renderCharacter = (character: CharacterRecord) => (
+    <article className="character-card" key={character.id}>
+      <div className="character-card-heading">
+        <div className="character-avatar">
+          {character.photoUrl
+            ? <img src={character.photoUrl} alt={`Portrait of ${character.name}`} />
+            : <span>{character.name.slice(0, 1).toUpperCase()}</span>}
+        </div>
+        <div className="character-card-title">
+          <strong>{character.name}</strong>
+          <span>{character.episodeId ? 'Episode character' : script.projectType === 'drama' ? 'Shared character' : 'Project character'}</span>
+        </div>
+      </div>
+      <CharacterCategorySelect character={character} onUpdated={onCharacterUpdated} />
+      {character.aliases.length > 0 && (
+        <div className="character-aliases">
+          <span>ALSO CALLED</span>
+          <div>{character.aliases.map((alias) => <span className="character-alias-chip" key={alias}>{alias}</span>)}</div>
+        </div>
+      )}
+      {(character.gender || character.age || character.description || character.height || character.build || character.mannerisms) && (
+        <dl className="character-details">
+          {character.gender && <div><dt>GENDER</dt><dd>{character.gender}</dd></div>}
+          {character.age && <div><dt>AGE</dt><dd>{character.age}</dd></div>}
+          {character.description && <div><dt>ABOUT</dt><dd>{character.description}</dd></div>}
+          {character.height && <div><dt>HEIGHT</dt><dd>{character.height}</dd></div>}
+          {character.build && <div><dt>BUILD</dt><dd>{character.build}</dd></div>}
+          {character.mannerisms && <div><dt>MANNERISMS</dt><dd>{character.mannerisms}</dd></div>}
+        </dl>
+      )}
+      {character.voiceUrl && (
+        <div className="character-voice">
+          <span>SAMPLE VOICE</span>
+          <audio controls preload="none" src={character.voiceUrl}>Audio playback is not supported.</audio>
+        </div>
+      )}
+    </article>
+  )
+
+  return (
+    <section className="character-page" aria-labelledby="character-page-title">
+      <header className="character-page-heading">
+        <div>
+          <span className="project-modal-kicker">{script.projectType === 'drama' ? 'DRAMA BOARD' : script.projectType.toUpperCase()}</span>
+          <h2 id="character-page-title">{isDramaEpisode ? 'Episode characters' : script.projectType === 'drama' ? 'Drama characters' : 'Characters'}</h2>
+          <p>{isDramaEpisode
+            ? 'Shared drama characters and characters created for this episode.'
+            : script.projectType === 'drama' ? 'Characters shared across the episodes.' : `Characters in ${script.title}.`}</p>
+        </div>
+      </header>
+      {loadError && <p className="project-modal-error" role="alert">{loadError}</p>}
+      {isLoading ? <p className="character-empty">Loading characters…</p> : characters.length === 0 ? (
+        <div className="character-page-empty">
+          <strong>No characters yet</strong>
+          <span>Use Add character to create the first character for this board.</span>
+        </div>
+      ) : (
+        <div className="character-groups">
+          {groups.map((group) => (
+            <section className="character-group" key={group.title}>
+              <h3>{group.title}</h3>
+              <CharacterCategorySections characters={group.characters} renderCharacter={renderCharacter} />
+            </section>
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
+
+export function CharacterBoardModal({
+  script,
+  episodeId,
+  scene,
+  characters,
+  isLoading,
+  loadError,
+  onCharactersChange,
+  onClose,
+  onSceneCharactersChange,
+}: CharacterBoardModalProps) {
+  const [selectedCharacterIds, setSelectedCharacterIds] = useState<string[]>(scene?.characterIds ?? [])
+  const [name, setName] = useState('')
+  const [category, setCategory] = useState<CharacterCategory>('supporting')
+  const [aliases, setAliases] = useState<string[]>([])
+  const [aliasDraft, setAliasDraft] = useState('')
+  const [description, setDescription] = useState('')
+  const [gender, setGender] = useState('')
+  const [age, setAge] = useState('')
+  const [height, setHeight] = useState('')
+  const [build, setBuild] = useState('')
+  const [mannerisms, setMannerisms] = useState('')
+  const [photo, setPhoto] = useState<File | null>(null)
+  const [voice, setVoice] = useState<File | null>(null)
+  const [isCreating, setIsCreating] = useState(false)
+  const [isSavingSelection, setIsSavingSelection] = useState(false)
+  const [uploading, setUploading] = useState<Set<string>>(new Set())
+  const [createError, setCreateError] = useState('')
+  const [selectionError, setSelectionError] = useState('')
+  const createForm = useRef<HTMLFormElement>(null)
+
+  const uploadAsset = async (characterId: string, type: AssetType, file: File) => {
+    const uploadKey = `${characterId}:${type}`
+    setUploading((current) => new Set(current).add(uploadKey))
+    try {
+      const updated = await apiRequest<CharacterRecord>(
+        `/api/characters/${characterId}/assets?type=${type}`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': file.type },
+          body: file,
+        },
+      )
+      onCharactersChange((current) => current.map((character) => character.id === characterId ? updated : character))
+    } finally {
+      setUploading((current) => {
+        const next = new Set(current)
+        next.delete(uploadKey)
+        return next
+      })
+    }
+  }
+
+  const createCharacter = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!name.trim() || isCreating) return
+    const pendingAlias = aliasDraft.trim()
+    const submittedAliases = pendingAlias ? [...aliases, pendingAlias] : aliases
+    if (submittedAliases.length > 50) {
+      setCreateError('You can add up to 50 alias names.')
+      return
+    }
+    if (new Set(submittedAliases.map((alias) => alias.toLocaleLowerCase())).size !== submittedAliases.length) {
+      setCreateError('Alias names must be unique.')
+      return
+    }
+    setIsCreating(true)
+    setCreateError('')
+    try {
+      const created = await apiRequest<CharacterRecord>('/api/characters', {
+        method: 'POST',
+        body: JSON.stringify({
+          scriptId: script.id,
+          ...(episodeId ? { episodeId } : {}),
+          name: name.trim(),
+          category,
+          aliases: submittedAliases,
+          gender: gender.trim(),
+          age: age.trim(),
+          description: description.trim(),
+          height: height.trim(),
+          build: build.trim(),
+          mannerisms: mannerisms.trim(),
+        }),
+      })
+      onCharactersChange((current) => [...current, created])
+      setName('')
+      setCategory('supporting')
+      setAliases([])
+      setAliasDraft('')
+      setDescription('')
+      setGender('')
+      setAge('')
+      setHeight('')
+      setBuild('')
+      setMannerisms('')
+      const uploads: [AssetType, File | null][] = [['photo', photo], ['voice', voice]]
+      setPhoto(null)
+      setVoice(null)
+      createForm.current?.reset()
+      const uploadErrors: string[] = []
+      for (const [type, file] of uploads) {
+        if (!file) continue
+        try {
+          await uploadAsset(created.id, type, file)
+        } catch (error) {
+          uploadErrors.push(`${type}: ${error instanceof Error ? error.message : 'upload failed'}`)
+        }
+      }
+      if (uploadErrors.length > 0) {
+        setCreateError(`Character added, but ${uploadErrors.join(' and ')}.`)
+      }
+    } catch (error) {
+      setCreateError(error instanceof Error ? error.message : 'Character could not be added.')
+    } finally {
+      setIsCreating(false)
+    }
+  }
+
+  const chooseAsset = (characterId: string, type: AssetType, file: File | undefined) => {
+    if (!file) return
+    setSelectionError('')
+    void uploadAsset(characterId, type, file).catch((error: unknown) => {
+      setSelectionError(error instanceof Error ? error.message : `The ${type} file could not be uploaded.`)
+    })
+  }
+
+  const addAlias = () => {
+    const alias = aliasDraft.trim()
+    if (!alias) return
+    if (aliases.some((existing) => existing.toLocaleLowerCase() === alias.toLocaleLowerCase())) {
+      setCreateError('Alias names must be unique.')
+      return
+    }
+    if (aliases.length >= 50) {
+      setCreateError('You can add up to 50 alias names.')
+      return
+    }
+    setAliases((current) => [...current, alias])
+    setAliasDraft('')
+    setCreateError('')
+  }
+
+  const toggleSceneCharacter = async (characterId: string) => {
+    if (!scene || isSavingSelection) return
+    const previousIds = selectedCharacterIds
+    const nextIds = previousIds.includes(characterId)
+      ? previousIds.filter((id) => id !== characterId)
+      : [...previousIds, characterId]
+    setSelectedCharacterIds(nextIds)
+    setSelectionError('')
+    setIsSavingSelection(true)
+    onSceneCharactersChange(scene.id, nextIds)
+    try {
+      const saved = await apiRequest<{ sceneId: string; characterIds: string[] }>(
+        `/api/scene-characters?sceneId=${encodeURIComponent(scene.id)}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({ characterIds: nextIds }),
+        },
+      )
+      setSelectedCharacterIds(saved.characterIds)
+      onSceneCharactersChange(scene.id, saved.characterIds)
+    } catch (error) {
+      setSelectedCharacterIds(previousIds)
+      onSceneCharactersChange(scene.id, previousIds)
+      setSelectionError(error instanceof Error ? error.message : 'Scene characters could not be saved.')
+    } finally {
+      setIsSavingSelection(false)
+    }
+  }
+
+  const isDramaEpisode = script.projectType === 'drama' && Boolean(episodeId)
+  const title = isDramaEpisode ? 'Episode characters' : script.projectType === 'drama' ? 'Drama characters' : 'Character board'
+  const parentCharacters = characters.filter((character) => character.episodeId === null)
+  const episodeCharacters = characters.filter((character) => character.episodeId === episodeId && character.episodeId !== null)
+  const groups = isDramaEpisode
+    ? [
+        { title: 'SHARED ACROSS EPISODES', characters: parentCharacters },
+        { title: 'THIS EPISODE', characters: episodeCharacters },
+      ]
+    : [{ title: script.projectType === 'drama' ? 'DRAMA-WIDE CHARACTERS' : 'CHARACTERS', characters }]
+
+  const renderCharacter = (character: CharacterRecord) => (
+    <article className="character-card" key={character.id}>
+      <div className="character-card-heading">
+        <div className="character-avatar">
+          {character.photoUrl
+            ? <img src={character.photoUrl} alt={`Portrait of ${character.name}`} />
+            : <span>{character.name.slice(0, 1).toUpperCase()}</span>}
+        </div>
+        <div className="character-card-title">
+          <strong>{character.name}</strong>
+          <span>{character.episodeId ? 'Episode character' : script.projectType === 'drama' ? 'Shared character' : 'Project character'}</span>
+        </div>
+        {scene && (
+          <label className="character-select-toggle" title={`Include ${character.name} in this scene`}>
+            <input
+              type="checkbox"
+              checked={selectedCharacterIds.includes(character.id)}
+              disabled={isSavingSelection}
+              onChange={() => void toggleSceneCharacter(character.id)}
+            />
+            <span>In scene</span>
+          </label>
+        )}
+      </div>
+      <CharacterCategorySelect
+        character={character}
+        onUpdated={(updated) => onCharactersChange((current) => current.map((item) => item.id === updated.id ? updated : item))}
+      />
+      {(character.gender || character.age || character.description || character.height || character.build || character.mannerisms) && (
+        <dl className="character-details">
+          {character.gender && <div><dt>GENDER</dt><dd>{character.gender}</dd></div>}
+          {character.age && <div><dt>AGE</dt><dd>{character.age}</dd></div>}
+          {character.description && <div><dt>ABOUT</dt><dd>{character.description}</dd></div>}
+          {character.height && <div><dt>HEIGHT</dt><dd>{character.height}</dd></div>}
+          {character.build && <div><dt>BUILD</dt><dd>{character.build}</dd></div>}
+          {character.mannerisms && <div><dt>MANNERISMS</dt><dd>{character.mannerisms}</dd></div>}
+        </dl>
+      )}
+      {character.aliases.length > 0 && (
+        <div className="character-aliases">
+          <span>ALSO CALLED</span>
+          <div>{character.aliases.map((alias) => <span className="character-alias-chip" key={alias}>{alias}</span>)}</div>
+        </div>
+      )}
+      {character.voiceUrl && (
+        <div className="character-voice">
+          <span>SAMPLE VOICE</span>
+          <audio controls preload="none" src={character.voiceUrl}>Audio playback is not supported.</audio>
+        </div>
+      )}
+      <div className="character-asset-controls">
+        <label>
+          {character.photoUrl ? 'Replace photo' : 'Upload photo'}
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            disabled={uploading.has(`${character.id}:photo`)}
+            onChange={(event) => {
+              chooseAsset(character.id, 'photo', event.currentTarget.files?.[0])
+              event.currentTarget.value = ''
+            }}
+          />
+        </label>
+        <label>
+          {character.voiceUrl ? 'Replace voice sample' : 'Upload voice sample'}
+          <input
+            type="file"
+            accept="audio/mpeg,audio/mp4,audio/aac,audio/wav,audio/ogg,audio/webm"
+            disabled={uploading.has(`${character.id}:voice`)}
+            onChange={(event) => {
+              chooseAsset(character.id, 'voice', event.currentTarget.files?.[0])
+              event.currentTarget.value = ''
+            }}
+          />
+        </label>
+      </div>
+    </article>
+  )
+
+  return (
+    <div className="project-modal-backdrop character-modal-backdrop" onMouseDown={(event) => {
+      if (event.target === event.currentTarget && !isCreating && !isSavingSelection) onClose()
+    }}>
+      <section
+        className="project-modal character-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="character-board-title"
+      >
+        <div className="project-modal-heading">
+          <div>
+            <span className="project-modal-kicker">{script.projectType === 'drama' ? 'DRAMA BOARD' : script.projectType.toUpperCase()}</span>
+            <h2 id="character-board-title">{title}</h2>
+            {scene && <p className="character-modal-subtitle">Choose who appears in {scene.title}.</p>}
+          </div>
+          <button type="button" className="project-modal-close" aria-label="Close character board" onClick={onClose}>
+            ×
+          </button>
+        </div>
+        <div className="character-modal-content">
+          <form ref={createForm} className="character-create-form" onSubmit={(event) => void createCharacter(event)}>
+            <div className="character-form-heading">
+              <strong>Add a character</strong>
+              <span>{isDramaEpisode ? 'This character will belong to this episode.' : script.projectType === 'drama' ? 'This character will be shared across episodes.' : 'Add a character to this project.'}</span>
+            </div>
+            <label className="project-modal-name">
+              CHARACTER NAME
+              <input required maxLength={120} value={name} onChange={(event) => setName(event.target.value)} />
+            </label>
+            <label className="project-modal-name">
+              CHARACTER CATEGORY
+              <select value={category} onChange={(event) => {
+                const selectedCategory = characterCategories.find((item) => item.value === event.target.value)
+                if (selectedCategory) setCategory(selectedCategory.value)
+              }}>
+                {characterCategories.map((item) => <option value={item.value} key={item.value}>{item.title}</option>)}
+              </select>
+            </label>
+            <div className="project-modal-name character-alias-field">
+              <label htmlFor="character-alias-input">ALIAS NAMES</label>
+              <div className="character-alias-input-row">
+                <input
+                  id="character-alias-input"
+                  maxLength={120}
+                  value={aliasDraft}
+                  placeholder="e.g. Alex, The Specter"
+                  onChange={(event) => setAliasDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault()
+                      addAlias()
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="button button-outline character-alias-add"
+                  disabled={!aliasDraft.trim()}
+                  onClick={addAlias}
+                >
+                  Add alias
+                </button>
+              </div>
+              {aliases.length > 0 && (
+                <div className="character-alias-chip-list" aria-label="Added alias names">
+                  {aliases.map((alias) => (
+                    <span className="character-alias-chip" key={alias}>
+                      {alias}
+                      <button
+                        type="button"
+                        aria-label={`Remove alias ${alias}`}
+                        onClick={() => setAliases((current) => current.filter((existing) => existing !== alias))}
+                      >×</button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <small>Press Enter or Add alias to add another name. You can add up to 50.</small>
+            </div>
+            <label className="project-modal-name">
+              DESCRIPTION
+              <textarea rows={2} maxLength={10000} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Who they are and their role in the story" />
+            </label>
+            <div className="character-form-row">
+              <label className="project-modal-name">
+                GENDER
+                <input maxLength={120} value={gender} onChange={(event) => setGender(event.target.value)} placeholder="e.g. nonbinary" />
+              </label>
+              <label className="project-modal-name">
+                AGE
+                <input maxLength={120} value={age} onChange={(event) => setAge(event.target.value)} placeholder="e.g. 34, mid-30s" />
+              </label>
+            </div>
+            <div className="character-form-row">
+              <label className="project-modal-name">
+                HEIGHT
+                <input maxLength={120} value={height} onChange={(event) => setHeight(event.target.value)} placeholder="e.g. 5'10&quot;" />
+              </label>
+              <label className="project-modal-name">
+                BUILD
+                <input maxLength={120} value={build} onChange={(event) => setBuild(event.target.value)} placeholder="e.g. lean, broad-shouldered" />
+              </label>
+            </div>
+            <label className="project-modal-name">
+              MANNERISMS
+              <textarea rows={2} maxLength={10000} value={mannerisms} onChange={(event) => setMannerisms(event.target.value)} placeholder="Gestures, posture, habits, vocal traits..." />
+            </label>
+            <div className="character-form-row">
+              <label className="project-modal-name character-file-input">
+                CHARACTER PHOTO
+                <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setPhoto(event.currentTarget.files?.[0] ?? null)} />
+                <small>JPG, PNG, or WebP · up to 4 MB</small>
+              </label>
+              <label className="project-modal-name character-file-input">
+                SAMPLE VOICE
+                <input type="file" accept="audio/mpeg,audio/mp4,audio/aac,audio/wav,audio/ogg,audio/webm" onChange={(event) => setVoice(event.currentTarget.files?.[0] ?? null)} />
+                <small>Audio · up to 4 MB</small>
+              </label>
+            </div>
+            {createError && <p className="project-modal-error" role="alert">{createError}</p>}
+            <div className="project-modal-actions">
+              <button className="button button-primary" type="submit" disabled={!name.trim() || isCreating}>
+                {isCreating ? 'Adding…' : 'Add character'}
+              </button>
+            </div>
+          </form>
+
+          <div className="character-list-heading">
+            <strong>{scene ? 'Select scene characters' : 'Character list'}</strong>
+            {scene && <span>{selectedCharacterIds.length} selected</span>}
+          </div>
+          {loadError && <p className="project-modal-error" role="alert">{loadError}</p>}
+          {selectionError && <p className="project-modal-error" role="alert">{selectionError}</p>}
+          {isLoading ? <p className="character-empty">Loading characters…</p> : (
+            <div className="character-groups">
+              {groups.map((group) => (
+                <section className="character-group" key={group.title}>
+                  <h3>{group.title}</h3>
+                  <CharacterCategorySections characters={group.characters} renderCharacter={renderCharacter} />
+                </section>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
+  )
+}

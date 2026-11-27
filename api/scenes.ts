@@ -1,7 +1,7 @@
 import { asc, eq, sql } from 'drizzle-orm'
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { requireUserId } from './_lib/auth.js'
-import { getOwnedAct } from './_lib/access.js'
+import { getOwnedAct, getOwnedScript } from './_lib/access.js'
 import { getDatabase } from './_lib/db.js'
 import { getStringParam, handleApiError, methodNotAllowed } from './_lib/http.js'
 import { acts, scenes, scripts } from './_lib/schema.js'
@@ -25,6 +25,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (req.method === 'POST') {
       const input = createSceneSchema.parse(req.body)
+      const script = await getOwnedScript(userId, ownedAct.scriptId)
+      if (!script) return res.status(404).json({ error: 'Script not found.' })
       const [{ position }] = await db
         .select({
           position: sql<number>`coalesce(max(${scenes.position}), -1) + 1`,
@@ -37,7 +39,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         })
         .from(scenes)
         .innerJoin(acts, eq(scenes.actId, acts.id))
-        .where(eq(acts.scriptId, ownedAct.scriptId))
+        .where(script.projectType === 'drama' && ownedAct.episodeId
+          ? eq(acts.episodeId, ownedAct.episodeId)
+          : eq(acts.scriptId, ownedAct.scriptId))
       const [created] = await db.insert(scenes).values({
         actId,
         position,

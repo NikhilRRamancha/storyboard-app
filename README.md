@@ -9,10 +9,15 @@ A React, Vite, and TypeScript storyboard app with a Node.js API designed for Ver
 - **API:** Vercel Node.js functions under `api/`, protected by Better Auth database-backed sessions.
 - **Database:** PostgreSQL via Drizzle ORM and Postgres.js. Use a local PostgreSQL database for development and a separate Neon PostgreSQL database for production; both use the same schema and migrations.
 - **Ownership:** Every script belongs to the registered app user who created it. API reads and writes are scoped to that owner.
-- **Data model:** Scripts contain ordered acts, acts contain ordered scenes, and scenes contain timecoded dialogue cues. Deleting a parent cascades to its children.
-- **Images:** Scene references currently store image URLs. Binary photo uploads are not implemented.
+- **Data model:** Scripts contain ordered acts, acts contain ordered scenes, and scenes contain ordered dialogue cues and character assignments. Dialogue cues can be linked to a character and include delivery notes and an optional MP3 sample. Drama characters can be shared at project level or scoped to one episode.
+- **Assets:** Character portraits, voice samples, and dialogue MP3 files are stored privately in Neon Object Storage; scene reference images remain URL-based.
 
-The database holds script titles, loglines, runtime, acts, scene order and timing, locations and notes, story beats, props, shot/tone details, image URLs, and dialogue text/delivery notes.
+The database holds project format (movie, reel, or drama), script titles, loglines, runtime, acts, scene order and timing, locations and notes, story beats, props, shot/tone details, image URLs, and dialogue text/delivery notes. Movie projects start with a 120-minute timeline, reels with a 2-minute timeline, and drama projects organize 60-minute episode storyboards—with a subtitle and their own acts and scenes—under one drama board. Projects and individual episodes can be deleted from their respective lists.
+New acts and scenes are numbered automatically by position: acts use Roman numerals (for example, `Act I`) and scenes use zero-padded numbers (for example, `Scene 01`).
+Adding a scene opens a form to edit its title and choose the act it belongs to.
+Changing a scene's start time or duration shifts the start times of all following scenes in act/scene order, including the first scene of each later act.
+Character boards are available on movie/reel projects, drama boards, and individual drama episodes. Drama episodes show shared project characters alongside episode-only characters. Characters are grouped as main, supporting, or background, and their category can be changed from the character board. Character records can include multiple alias names, gender, age, descriptions, photos, and voice samples. The storyboard summary row shows a clickable character count beside Prop Ideas; it opens the scoped character list and lets you select characters for the current scene.
+The Conversation timeline lets you add and edit dialogue in a form, select a character, write the line and delivery tone, optionally upload an MP3 (4 MB max), and drag dialogue bubbles to reorder them within a scene. Select adjacent bubbles and group them as an overlapping argument; each later bubble shows the preceding speaker's words up to the interruption point above the new line. Click the preceding line to set or adjust each cut-in, and ungroup it to return to regular dialogue.
 
 ## Local development
 
@@ -39,6 +44,7 @@ Requirements: Node.js 20.9+, npm, and PostgreSQL 19. Docker Desktop is only need
    - Set `DATABASE_URL` to your local database, for example `postgresql://<user>:<password>@localhost:5432/storyboard`. The example credentials in `.env.example` match the optional Docker container; replace them if your local PostgreSQL uses different credentials.
    - Set `BETTER_AUTH_SECRET` to at least 32 random characters. Generate one with `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`. Keep it private and do not commit it.
    - Set `BETTER_AUTH_URL=http://localhost:3000` and `BETTER_AUTH_TRUSTED_ORIGINS=http://localhost:3000`.
+   - Set `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL_S3`, and `AWS_REGION` for the Neon branch that owns the private `storyboard-character-assets` bucket. Run `neon env pull --file .env.storage.local` to retrieve branch values, then copy only the `AWS_*` values into `.env.local` so the local `DATABASE_URL` is preserved. Keep these credentials server-only.
    - `SEED_OWNER_EMAIL` is only needed when importing the starter script; register that email in the app first.
 
    `.env.local` is ignored by Git. Passwords are hashed by Better Auth; the application does not store raw passwords.
@@ -65,6 +71,7 @@ Requirements: Node.js 20.9+, npm, and PostgreSQL 19. Docker Desktop is only need
    - `BETTER_AUTH_SECRET`: at least 32 random characters, stored only as a server environment variable.
    - `BETTER_AUTH_URL`: the deployed app's canonical HTTPS origin.
    - `BETTER_AUTH_TRUSTED_ORIGINS`: comma-separated HTTPS origins for production/preview deployments that should accept sign-in requests.
+   - `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL_S3`, and `AWS_REGION`: private Neon Object Storage credentials for the deployed branch. Keep these server-only.
 4. The Vercel production build runs `npm run db:migrate` before building the app. Preview deployments skip migrations. Ensure `DATABASE_URL_UNPOOLED` is set to the direct Neon URL (its hostname must not contain `-pooler`) before the first production deployment. The build fails rather than silently skipping migrations if this variable is missing or pooled.
 
 5. Deploy through the linked Vercel project or its Git integration. Keep development, preview, and production database environment variables separate.
@@ -73,12 +80,20 @@ Requirements: Node.js 20.9+, npm, and PostgreSQL 19. Docker Desktop is only need
 
 - `GET/POST /api/scripts` — list owned scripts and create a script.
 - `ALL /api/auth/*` — Better Auth email/password registration, sign-in, session, and sign-out.
-- `GET/PATCH/DELETE /api/scripts/:scriptId` — read, edit, or remove an owned script.
-- `GET/POST /api/acts?scriptId=...` — list or add acts.
+- `GET/PATCH/DELETE /api/scripts/:scriptId` — read, edit, or remove an owned script; add `?episodeId=...` to read a drama episode's acts and scenes.
+- `GET/POST /api/episodes?scriptId=...` — list or add episodes to a drama; new episodes require a subtitle.
+- `DELETE /api/episodes/:episodeId` — remove an episode and its acts, scenes, and dialogue.
+- `GET/POST /api/characters` — list visible characters for a script or create a project-/episode-scoped character.
+- `PUT /api/characters/:characterId/assets?type=photo|voice` — upload a private character portrait or voice sample (4 MB max per file).
+- `PUT /api/scene-characters?sceneId=...` — replace the character assignments for an owned scene.
+- `GET/POST /api/acts?scriptId=...` — list or add acts; drama acts also require `episodeId`.
 - `PATCH/DELETE /api/acts/:actId` — rename or remove an act.
 - `GET/POST /api/scenes?actId=...` — list or add scenes.
 - `PATCH/DELETE /api/scenes/:sceneId` — update or remove a scene.
 - `GET/PUT /api/dialogue?sceneId=...` — read or replace a scene's dialogue cues.
+- `PUT /api/dialogue/:cueId/audio` — upload or replace a dialogue cue's private MP3 sample (4 MB max).
+
+Projects open at `/:projectId`; drama episodes open at `/:projectId/:episodeId`. Character boards have dedicated routes at `/:projectId/characters` and `/:projectId/:episodeId/characters`. Refreshing any of these routes opens the corresponding project, episode, or character board.
 
 ## Useful commands
 
@@ -90,4 +105,4 @@ npm run db:migrate
 npm run db:seed
 ```
 
-AI-assisted writing and file uploads are future additions; no AI provider, hosted identity provider, or media-storage service is currently connected.
+AI-assisted writing is a future addition. Character images and voice samples use private Neon Object Storage; no AI provider or hosted identity provider is connected.

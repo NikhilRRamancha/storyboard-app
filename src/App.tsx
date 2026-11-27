@@ -3,7 +3,10 @@ import './App.css'
 import { formatTime } from './data/timeline'
 import { apiRequest } from './lib/api'
 import { authClient } from './lib/auth-client'
-import type { ActRecord, DialogueCueRecord, SceneRecord, SceneView, ScriptRecord, ScriptSummary } from './types/script'
+import { ArgumentOverlapModal } from './components/ArgumentOverlapModal'
+import { CharacterBoardModal, CharacterListPage } from './components/CharacterBoardModal'
+import { DialogueCueModal } from './components/DialogueCueModal'
+import type { ActRecord, CharacterRecord, DialogueCueRecord, EpisodeRecord, ProjectType, SceneRecord, SceneView, ScriptRecord, ScriptSummary } from './types/script'
 
 type IconName =
   | 'search'
@@ -20,8 +23,53 @@ type IconName =
   | 'spark'
   | 'timeline'
   | 'trash'
+  | 'users'
 
 const EMPTY_ACTS: ActRecord[] = []
+
+type ProjectRoute = {
+  projectId: string
+  episodeId: string
+  page: 'storyboard' | 'characters'
+}
+
+function parseProjectRoute(pathname: string): ProjectRoute {
+  const [projectId = '', secondSegment = '', thirdSegment = ''] = pathname.split('/').filter(Boolean)
+  const page = secondSegment === 'characters' || thirdSegment === 'characters' ? 'characters' : 'storyboard'
+  const episodeId = secondSegment && secondSegment !== 'characters' ? secondSegment : ''
+  return { projectId, episodeId, page }
+}
+
+function projectPath(projectId: string, episodeId?: string) {
+  return `/${encodeURIComponent(projectId)}${episodeId ? `/${encodeURIComponent(episodeId)}` : ''}`
+}
+
+function characterBoardPath(projectId: string, episodeId?: string) {
+  return `${projectPath(projectId, episodeId)}/characters`
+}
+
+function toRomanNumeral(number: number) {
+  if (!Number.isInteger(number) || number < 1) throw new RangeError('Roman numerals require a positive integer.')
+  const numerals: [number, string][] = [
+    [1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'],
+    [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'],
+    [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I'],
+  ]
+  let remainder = number
+  let result = ''
+  for (const [value, numeral] of numerals) {
+    while (remainder >= value) {
+      result += numeral
+      remainder -= value
+    }
+  }
+  return result
+}
+
+function nextSceneTitle(act: ActRecord) {
+  const nextPosition = Math.max(-1, ...act.scenes.map((scene) => scene.position)) + 1
+  return `Scene ${String(nextPosition + 1).padStart(2, '0')}`
+}
 
 function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   const paths: Record<IconName, ReactNode> = {
@@ -39,6 +87,7 @@ function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
     spark: <><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z" /><path d="m19 14 .9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14Z" /></>,
     timeline: <><path d="M4 6h16M4 12h16M4 18h16" /><circle cx="8" cy="6" r="2" fill="currentColor" /><circle cx="15" cy="12" r="2" fill="currentColor" /><circle cx="10" cy="18" r="2" fill="currentColor" /></>,
     trash: <><path d="M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3" /></>,
+    users: <><path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="10" cy="7" r="4" /><path d="M20 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></>,
   }
 
   return (
@@ -139,6 +188,8 @@ function TimelineView({
   scenes,
   allScenes,
   runtimeSeconds,
+  runtimeLabel,
+  emptyMessage,
   speakers,
   selectedId,
   onSelect,
@@ -146,10 +197,16 @@ function TimelineView({
   onSpeakerChange,
   onEditDialogue,
   onDeleteDialogue,
+  onReorderDialogue,
+  onCreateOverlapGroup,
+  onEditOverlapGroup,
+  onUngroupOverlapGroup,
 }: {
   scenes: SceneView[]
   allScenes: SceneView[]
   runtimeSeconds: number
+  runtimeLabel: string
+  emptyMessage?: string
   speakers: string[]
   selectedId: string
   onSelect: (id: string) => void
@@ -157,7 +214,13 @@ function TimelineView({
   onSpeakerChange: (speaker: string) => void
   onEditDialogue: (scene: SceneView, cue?: DialogueCueRecord) => void
   onDeleteDialogue: (scene: SceneView, cue: DialogueCueRecord) => void
+  onReorderDialogue: (scene: SceneView, sourceCueId: string, targetCueId: string, insertAfter: boolean) => void
+  onCreateOverlapGroup: (scene: SceneView, sourceCueId: string, targetCueId: string) => void
+  onEditOverlapGroup: (scene: SceneView, groupId: string) => void
+  onUngroupOverlapGroup: (scene: SceneView, groupId: string) => void
 }) {
+  const [draggedCueId, setDraggedCueId] = useState('')
+  const [dropTarget, setDropTarget] = useState<{ cueId: string; placement: 'before' | 'after' | 'group' } | null>(null)
   const visibleScenes = scenes.filter(
     (scene) =>
       activeSpeaker === 'ALL' ||
@@ -177,7 +240,7 @@ function TimelineView({
       <section className="timeline-overview">
         <div className="timeline-overview-heading">
           <div>
-            <span className="timeline-eyebrow">FEATURE RUNTIME</span>
+            <span className="timeline-eyebrow">{runtimeLabel}</span>
             <strong>{formatTime(totalSeconds)}</strong>
           </div>
           <span className="timeline-cue-total">
@@ -248,12 +311,97 @@ function TimelineView({
           ))}
         </div>
       </section>
+      <p className="dialogue-drag-hint">Drop one dialogue bubble on another to group an overlapping argument. Drop between bubbles to reorder.</p>
 
       <section className="timeline-list" aria-label="Chronological scene dialogue">
         {visibleScenes.map((scene) => {
           const range = { start: scene.startSeconds, end: scene.startSeconds + scene.durationSeconds }
-          const cues = scene.dialogueCues.filter(
-            (cue) => activeSpeaker === 'ALL' || cue.speaker === activeSpeaker,
+          const orderedSceneCues = [...scene.dialogueCues].sort((left, right) => left.position - right.position)
+          const cues = orderedSceneCues
+            .filter((cue) => activeSpeaker === 'ALL' || cue.speaker === activeSpeaker)
+          const runs: Array<{ groupId: string | null; cues: DialogueCueRecord[] }> = []
+          for (const cue of cues) {
+            const groupId = activeSpeaker === 'ALL' ? cue.overlapGroupId : null
+            const lastRun = runs[runs.length - 1]
+            if (groupId && lastRun?.groupId === groupId) lastRun.cues.push(cue)
+            else runs.push({ groupId, cues: [cue] })
+          }
+          const renderCueMessage = (cue: DialogueCueRecord, previousCue?: DialogueCueRecord) => (
+            <div
+              className={[
+                'conversation-message',
+                actorClass(cue.speaker),
+                draggedCueId === cue.id ? 'conversation-message-dragging' : '',
+                dropTarget?.cueId === cue.id ? `conversation-message-drop-${dropTarget.placement}` : '',
+              ].filter(Boolean).join(' ')}
+              key={cue.id}
+              data-cue-id={cue.id}
+              data-overlap-group-id={cue.overlapGroupId ?? ''}
+              draggable={activeSpeaker === 'ALL' && !cue.overlapGroupId}
+              title={cue.overlapGroupId
+                ? 'Drop another dialogue here to add it to this argument'
+                : activeSpeaker === 'ALL' ? 'Drop another dialogue on this bubble to group it; drop between bubbles to reorder' : undefined}
+              onDragStart={(event) => {
+                if (cue.overlapGroupId) {
+                  event.preventDefault()
+                  return
+                }
+                event.dataTransfer.effectAllowed = 'move'
+                event.dataTransfer.setData('text/plain', cue.id)
+                setDraggedCueId(cue.id)
+              }}
+              onDragOver={(event) => {
+                if (!draggedCueId || draggedCueId === cue.id) return
+                event.preventDefault()
+                event.dataTransfer.dropEffect = 'move'
+                setDropTarget({
+                  cueId: cue.id,
+                  placement: 'group',
+                })
+              }}
+              onDrop={(event) => {
+                event.preventDefault()
+                event.stopPropagation()
+                const sourceCueId = event.dataTransfer.getData('text/plain')
+                if (sourceCueId && sourceCueId !== cue.id) {
+                  onCreateOverlapGroup(scene, sourceCueId, cue.id)
+                }
+                setDraggedCueId('')
+                setDropTarget(null)
+              }}
+              onDragEnd={() => {
+                setDraggedCueId('')
+                setDropTarget(null)
+              }}
+            >
+              <div className={`dialogue-avatar ${actorClass(cue.speaker)}`}>{cue.speaker.slice(0, 1)}</div>
+              <div className={`dialogue-bubble ${actorClass(cue.speaker)} ${previousCue ? 'dialogue-bubble-split' : ''}`}>
+                {previousCue && (
+                  <div className="dialogue-overlap-source">
+                    <div className="dialogue-meta"><strong>{previousCue.speaker} · OVERLAP</strong></div>
+                    <p>
+                      {previousCue.line.slice(0, cue.overlapStart ?? 0)}
+                      {(cue.overlapStart ?? 0) < previousCue.line.length && <span className="dialogue-overlap-ellipsis">…</span>}
+                    </p>
+                  </div>
+                )}
+                <div className={previousCue ? 'dialogue-overlap-current' : ''}>
+                  <div className="dialogue-meta"><strong>{cue.speaker}</strong></div>
+                  <p>{cue.line}</p>
+                  {cue.audioUrl && (
+                    <audio controls preload="none" src={cue.audioUrl} aria-label={`Audio sample for ${cue.speaker}`}>
+                      Audio playback is not supported.
+                    </audio>
+                  )}
+                  {activeSpeaker === 'ALL' && (
+                    <div className="dialogue-actions">
+                      <button onClick={() => onEditDialogue(scene, cue)}>Edit</button>
+                      <button onClick={() => onDeleteDialogue(scene, cue)}>Remove</button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
           )
 
           return (
@@ -278,22 +426,97 @@ function TimelineView({
                   <small>{scene.location}</small>
                 </button>
                 {cues.length > 0 ? (
-                  <div className="conversation-stack">
-                    {cues.map((cue) => (
-                      <div className={`conversation-message ${actorClass(cue.speaker)}`} key={cue.id}>
-                        <div className={`dialogue-avatar ${actorClass(cue.speaker)}`}>{cue.speaker.slice(0, 1)}</div>
-                        <div className={`dialogue-bubble ${actorClass(cue.speaker)}`}>
-                          <div className="dialogue-meta"><strong>{cue.speaker}</strong><time>{cue.timecode}</time></div>
-                          <p>{cue.line}</p>
-                          {activeSpeaker === 'ALL' && (
-                            <div className="dialogue-actions">
-                              <button onClick={() => onEditDialogue(scene, cue)}>Edit</button>
-                              <button onClick={() => onDeleteDialogue(scene, cue)}>Remove</button>
+                  <div
+                    className="conversation-stack"
+                    onDragOver={(event) => {
+                      const hoveredMessage = event.target instanceof Element
+                        ? event.target.closest('.conversation-message')
+                        : null
+                      if (!draggedCueId || hoveredMessage) return
+                      event.preventDefault()
+                      event.dataTransfer.dropEffect = 'move'
+                      const candidates = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('.conversation-message'))
+                      const nearest = candidates.reduce<{ element: HTMLElement; distance: number } | null>((best, element) => {
+                        const bounds = element.getBoundingClientRect()
+                        const distance = event.clientY < bounds.top
+                          ? bounds.top - event.clientY
+                          : event.clientY > bounds.bottom
+                            ? event.clientY - bounds.bottom
+                            : 0
+                        return !best || distance < best.distance ? { element, distance } : best
+                      }, null)
+                      if (nearest && !nearest.element.dataset.overlapGroupId) {
+                        const bounds = nearest.element.getBoundingClientRect()
+                        setDropTarget({
+                          cueId: nearest.element.dataset.cueId ?? '',
+                          placement: event.clientY >= bounds.top + bounds.height / 2 ? 'after' : 'before',
+                        })
+                      } else {
+                        setDropTarget(null)
+                      }
+                    }}
+                    onDrop={(event) => {
+                      const hoveredMessage = event.target instanceof Element
+                        ? event.target.closest('.conversation-message')
+                        : null
+                      if (hoveredMessage) return
+                      event.preventDefault()
+                      event.stopPropagation()
+                      const sourceCueId = event.dataTransfer.getData('text/plain')
+                      const candidates = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('.conversation-message'))
+                      const nearest = candidates.reduce<{ element: HTMLElement; distance: number } | null>((best, element) => {
+                        const bounds = element.getBoundingClientRect()
+                        const distance = event.clientY < bounds.top
+                          ? bounds.top - event.clientY
+                          : event.clientY > bounds.bottom
+                            ? event.clientY - bounds.bottom
+                            : 0
+                        return !best || distance < best.distance ? { element, distance } : best
+                      }, null)
+                      const targetCueId = nearest?.element.dataset.cueId
+                      if (sourceCueId && targetCueId && sourceCueId !== targetCueId && nearest) {
+                        const bounds = nearest.element.getBoundingClientRect()
+                        onReorderDialogue(
+                          scene,
+                          sourceCueId,
+                          targetCueId,
+                          event.clientY >= bounds.top + bounds.height / 2,
+                        )
+                      }
+                      setDraggedCueId('')
+                      setDropTarget(null)
+                    }}
+                  >
+                    {runs.map((run) => {
+                      if (run.groupId && run.cues.length > 1) {
+                        const groupId = run.groupId
+                        return (
+                          <section
+                            className="argument-group"
+                            key={groupId}
+                            role="group"
+                            aria-label={`Overlapping argument: ${run.cues.map((cue) => cue.speaker).join(', ')}`}
+                          >
+                            <div className="argument-group-heading">
+                              <div>
+                                <span>OVERLAPPING ARGUMENT</span>
+                                <strong>{run.cues.map((cue) => cue.speaker).join(' · ')}</strong>
+                              </div>
+                              {activeSpeaker === 'ALL' && (
+                                <div className="argument-group-actions">
+                                  <button onClick={() => onEditOverlapGroup(scene, groupId)}>Adjust cut-ins</button>
+                                  <button onClick={() => onUngroupOverlapGroup(scene, groupId)}>Ungroup</button>
+                                </div>
+                              )}
                             </div>
-                          )}
-                        </div>
-                      </div>
-                    ))}
+                            <div className="argument-group-lines">
+                              {run.cues.map((cue, index) => renderCueMessage(cue, index > 0 ? run.cues[index - 1] : undefined))}
+                            </div>
+                          </section>
+                        )
+                      }
+                      return run.cues.map((cue) => renderCueMessage(cue))
+                    })}
                   </div>
                 ) : (
                   <p className="no-dialogue">
@@ -313,9 +536,9 @@ function TimelineView({
         })}
         {visibleScenes.length === 0 && (
           <div className="timeline-empty">
-            {scenes.length === 0
+            {emptyMessage ?? (scenes.length === 0
               ? 'No scenes match the current search.'
-              : `No dialogue cues found for ${activeSpeaker} in this selection.`}
+              : `No dialogue cues found for ${activeSpeaker} in this selection.`)}
           </div>
         )}
       </section>
@@ -326,13 +549,39 @@ function TimelineView({
 function App({ user }: { user: { name: string; email: string } }) {
   const [scripts, setScripts] = useState<ScriptSummary[]>([])
   const [script, setScript] = useState<ScriptRecord | null>(null)
-  const [selectedScriptId, setSelectedScriptId] = useState('')
-  const [showProjects, setShowProjects] = useState(false)
+  const [route, setRoute] = useState(() => parseProjectRoute(window.location.pathname))
+  const routeRef = useRef(route)
+  const [characters, setCharacters] = useState<CharacterRecord[]>([])
+  const [isLoadingCharacters, setIsLoadingCharacters] = useState(Boolean(route.projectId))
+  const [charactersLoadError, setCharactersLoadError] = useState('')
+  const [showCreateProject, setShowCreateProject] = useState(false)
+  const [showCreateEpisode, setShowCreateEpisode] = useState(false)
+  const [showCreateScene, setShowCreateScene] = useState(false)
+  const [showCharacterBoard, setShowCharacterBoard] = useState(false)
+  const [characterBoardSceneId, setCharacterBoardSceneId] = useState('')
+  const [dialogueEditor, setDialogueEditor] = useState<{ sceneId: string; cueId?: string } | null>(null)
+  const [argumentOverlapEditor, setArgumentOverlapEditor] = useState<{
+    sceneId: string
+    cueIds: string[]
+    cueOrder: string[]
+    groupId?: string
+  } | null>(null)
+  const [newProjectTitle, setNewProjectTitle] = useState('')
+  const [newEpisodeSubtitle, setNewEpisodeSubtitle] = useState('')
+  const [newSceneTitle, setNewSceneTitle] = useState('')
+  const [newSceneActId, setNewSceneActId] = useState('')
+  const [newProjectType, setNewProjectType] = useState<ProjectType>('movie')
+  const [isCreatingProject, setIsCreatingProject] = useState(false)
+  const [isCreatingEpisode, setIsCreatingEpisode] = useState(false)
+  const [isCreatingScene, setIsCreatingScene] = useState(false)
+  const [createProjectError, setCreateProjectError] = useState('')
+  const [createEpisodeError, setCreateEpisodeError] = useState('')
+  const [createSceneError, setCreateSceneError] = useState('')
   const [selectedId, setSelectedId] = useState('')
   const [activeAct, setActiveAct] = useState('ALL SCENES')
   const [search, setSearch] = useState('')
   const [newProp, setNewProp] = useState('')
-  const [view, setView] = useState<'grid' | 'list' | 'timeline'>('grid')
+  const [view, setView] = useState<'grid' | 'list' | 'timeline' | 'characters'>(() => route.page === 'characters' ? 'characters' : 'grid')
   const [activeSpeaker, setActiveSpeaker] = useState('ALL')
   const [saveMessage, setSaveMessage] = useState('Connecting to script database…')
   const [hasPendingChanges, setHasPendingChanges] = useState(false)
@@ -341,10 +590,63 @@ function App({ user }: { user: { name: string; email: string } }) {
   const [isLoading, setIsLoading] = useState(true)
   const pendingPatches = useRef(new Map<string, Partial<SceneRecord>>())
   const pendingScriptPatches = useRef(new Map<string, Partial<Pick<ScriptRecord, 'title' | 'logline' | 'runtimeSeconds'>>>())
-  const pendingDialoguePatches = useRef(new Map<string, DialogueCueRecord[]>())
+  const selectedScriptId = route.projectId
+  const routeProjectType = scripts.find((item) => item.id === route.projectId)?.projectType
+  const isDramaRoute = (script?.projectType ?? routeProjectType) === 'drama'
+  const showProjects = !route.projectId || (isDramaRoute && !route.episodeId && route.page !== 'characters')
 
   const request = useCallback(async <T,>(path: string, init?: RequestInit) => {
     return apiRequest<T>(path, init)
+  }, [])
+
+  const navigateTo = (path: string) => {
+    const nextRoute = parseProjectRoute(path)
+    if (window.location.pathname !== path) window.history.pushState(null, '', path)
+    const currentRoute = routeRef.current
+    routeRef.current = nextRoute
+    setRoute(nextRoute)
+    setView(nextRoute.page === 'characters' ? 'characters' : 'grid')
+    if (currentRoute.projectId === nextRoute.projectId && currentRoute.episodeId === nextRoute.episodeId) return
+    setScript(null)
+    setCharacters([])
+    setIsLoadingCharacters(Boolean(nextRoute.projectId))
+    setCharactersLoadError('')
+    setShowCharacterBoard(false)
+    setCharacterBoardSceneId('')
+    setIsLoading(Boolean(nextRoute.projectId))
+    setSelectedId('')
+    setActiveAct('ALL SCENES')
+    setSearch('')
+  }
+
+  const setStoryboardView = (nextView: 'grid' | 'list' | 'timeline') => {
+    if (route.page === 'characters') {
+      navigateTo(projectPath(route.projectId, route.episodeId || undefined))
+    }
+    setView(nextView)
+  }
+
+  useEffect(() => {
+    const syncRoute = () => {
+      const nextRoute = parseProjectRoute(window.location.pathname)
+      const currentRoute = routeRef.current
+      routeRef.current = nextRoute
+      setRoute(nextRoute)
+      setView(nextRoute.page === 'characters' ? 'characters' : 'grid')
+      if (currentRoute.projectId === nextRoute.projectId && currentRoute.episodeId === nextRoute.episodeId) return
+      setScript(null)
+      setCharacters([])
+      setIsLoadingCharacters(Boolean(nextRoute.projectId))
+      setCharactersLoadError('')
+      setShowCharacterBoard(false)
+      setCharacterBoardSceneId('')
+      setIsLoading(Boolean(nextRoute.projectId))
+      setSelectedId('')
+      setActiveAct('ALL SCENES')
+      setSearch('')
+    }
+    window.addEventListener('popstate', syncRoute)
+    return () => window.removeEventListener('popstate', syncRoute)
   }, [])
 
   const signOut = async () => {
@@ -362,12 +664,6 @@ function App({ user }: { user: { name: string; email: string } }) {
       .then((result) => {
         if (cancelled) return
         setScripts(result)
-        if (result.length > 0) setIsLoading(true)
-        setSelectedScriptId((current) =>
-          current && result.some((item) => item.id === current)
-            ? current
-            : result[0]?.id ?? '',
-        )
         setLoadError('')
         if (result.length === 0) setSaveMessage('Create a script to get started')
       })
@@ -386,7 +682,8 @@ function App({ user }: { user: { name: string; email: string } }) {
     if (!selectedScriptId) return
 
     let cancelled = false
-    request<ScriptRecord>(`/api/scripts/${selectedScriptId}`)
+    const episodeQuery = route.episodeId ? `?episodeId=${encodeURIComponent(route.episodeId)}` : ''
+    request<ScriptRecord>(`/api/scripts/${selectedScriptId}${episodeQuery}`)
       .then((loaded) => {
         if (cancelled) return
         setScript(loaded)
@@ -403,7 +700,41 @@ function App({ user }: { user: { name: string; email: string } }) {
         if (!cancelled) setIsLoading(false)
       })
     return () => { cancelled = true }
-  }, [request, selectedScriptId])
+  }, [request, selectedScriptId, route.episodeId])
+
+  useEffect(() => {
+    if (!selectedScriptId) return
+    let cancelled = false
+    const query = new URLSearchParams({ scriptId: selectedScriptId })
+    if (route.episodeId) query.set('episodeId', route.episodeId)
+    request<CharacterRecord[]>(`/api/characters?${query}`)
+      .then((result) => {
+        if (cancelled) return
+        setCharacters(result)
+        setCharactersLoadError('')
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return
+        setCharactersLoadError(error instanceof Error ? error.message : 'Characters could not be loaded.')
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingCharacters(false)
+      })
+    return () => { cancelled = true }
+  }, [request, route.episodeId, selectedScriptId])
+
+  useEffect(() => {
+    if (!showCreateProject && !showCreateEpisode && !showCreateScene && !showCharacterBoard) return
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      if (showCreateProject && !isCreatingProject) setShowCreateProject(false)
+      if (showCreateEpisode && !isCreatingEpisode) setShowCreateEpisode(false)
+      if (showCreateScene && !isCreatingScene) setShowCreateScene(false)
+      if (showCharacterBoard) setShowCharacterBoard(false)
+    }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => window.removeEventListener('keydown', closeOnEscape)
+  }, [isCreatingEpisode, isCreatingProject, isCreatingScene, showCharacterBoard, showCreateEpisode, showCreateProject, showCreateScene])
 
   const actRecords = script?.acts ?? EMPTY_ACTS
   const scenes = useMemo(
@@ -412,11 +743,29 @@ function App({ user }: { user: { name: string; email: string } }) {
       .sort((left, right) => left.startSeconds - right.startSeconds || left.position - right.position),
     [actRecords],
   )
+  const dialogueEditorScene = dialogueEditor
+    ? scenes.find((scene) => scene.id === dialogueEditor.sceneId)
+    : undefined
+  const dialogueEditorCue = dialogueEditor && dialogueEditorScene
+    ? dialogueEditorScene.dialogueCues.find((cue) => cue.id === dialogueEditor.cueId)
+    : undefined
+  const argumentOverlapEditorScene = argumentOverlapEditor
+    ? scenes.find((scene) => scene.id === argumentOverlapEditor.sceneId)
+    : undefined
+  const argumentOverlapEditorCues = argumentOverlapEditor && argumentOverlapEditorScene
+    ? argumentOverlapEditor.cueIds.flatMap((cueId) => {
+      const cue = argumentOverlapEditorScene.dialogueCues.find((item) => item.id === cueId)
+      return cue ? [cue] : []
+    })
+    : []
   const speakers = useMemo(
     () => Array.from(new Set(scenes.flatMap((scene) => scene.dialogueCues.map((cue) => cue.speaker)))),
     [scenes],
   )
   const selectedScene = scenes.find((scene) => scene.id === selectedId) ?? scenes[0]
+  const isDramaProject = script?.projectType === 'drama'
+  const isDramaEpisodeView = isDramaRoute && Boolean(route.episodeId)
+  const currentEpisode = script?.episodes.find((episode) => episode.id === route.episodeId)
 
   const filteredScenes = useMemo(() => {
     const normalizedQuery = search.trim().toLowerCase()
@@ -435,14 +784,48 @@ function App({ user }: { user: { name: string; email: string } }) {
   }, [activeAct, scenes, search])
 
   const updateScene = (id: string, patch: Partial<Omit<SceneRecord, 'id' | 'actId' | 'dialogueCues'>>) => {
+    if (!script) return
+    const orderedScenes = script.acts
+      .flatMap((act) => act.scenes.map((scene) => ({ act, scene })))
+      .sort((left, right) => left.act.position - right.act.position
+        || left.scene.position - right.scene.position)
+    const sceneIndex = orderedScenes.findIndex(({ scene }) => scene.id === id)
+    if (sceneIndex < 0) return
+
+    const selectedScene = orderedScenes[sceneIndex].scene
+    const endTimeChange = (patch.startSeconds ?? selectedScene.startSeconds)
+      + (patch.durationSeconds ?? selectedScene.durationSeconds)
+      - selectedScene.startSeconds
+      - selectedScene.durationSeconds
+    const updatedScenes = new Map<string, SceneRecord>()
+
+    orderedScenes.forEach(({ scene }, index) => {
+      if (index < sceneIndex) return
+      const startSeconds = index > sceneIndex
+        ? scene.startSeconds + endTimeChange
+        : patch.startSeconds ?? scene.startSeconds
+      const updatedScene = {
+        ...scene,
+        ...(scene.id === id ? patch : {}),
+        startSeconds,
+      }
+      updatedScenes.set(scene.id, updatedScene)
+
+      const changes = scene.id === id
+        ? { ...pendingPatches.current.get(id), ...patch }
+        : endTimeChange !== 0
+          ? { ...pendingPatches.current.get(scene.id), startSeconds }
+          : undefined
+      if (changes) pendingPatches.current.set(scene.id, changes)
+    })
+
     setScript((current) => current && ({
       ...current,
       acts: current.acts.map((act) => ({
         ...act,
-        scenes: act.scenes.map((scene) => scene.id === id ? { ...scene, ...patch } : scene),
+        scenes: act.scenes.map((scene) => updatedScenes.get(scene.id) ?? scene),
       })),
     }))
-    pendingPatches.current.set(id, { ...pendingPatches.current.get(id), ...patch })
     setHasPendingChanges(true)
     setSaveMessage('Unsaved changes')
   }
@@ -463,12 +846,10 @@ function App({ user }: { user: { name: string; email: string } }) {
     if (isSaving) return
     const sceneChanges = Array.from(pendingPatches.current.entries())
     const scriptChanges = Array.from(pendingScriptPatches.current.entries())
-    const dialogueChanges = Array.from(pendingDialoguePatches.current.entries())
-    if (sceneChanges.length === 0 && scriptChanges.length === 0 && dialogueChanges.length === 0) return
+    if (sceneChanges.length === 0 && scriptChanges.length === 0) return
 
     pendingPatches.current.clear()
     pendingScriptPatches.current.clear()
-    pendingDialoguePatches.current.clear()
     setIsSaving(true)
     setSaveMessage('Saving changes…')
     let saved = false
@@ -482,26 +863,6 @@ function App({ user }: { user: { name: string; email: string } }) {
           method: 'PATCH',
           body: JSON.stringify(changes),
         })),
-        ...dialogueChanges.map(([sceneId, cues]) =>
-          request<DialogueCueRecord[]>(`/api/dialogue?sceneId=${sceneId}`, {
-            method: 'PUT',
-            body: JSON.stringify(cues.map(({ id: _id, sceneId: _sceneId, ...cue }, position) => ({
-              ...cue,
-              position,
-            }))),
-          }).then((savedCues) => {
-            if (pendingDialoguePatches.current.has(sceneId)) return
-            setScript((current) => current && ({
-              ...current,
-              acts: current.acts.map((act) => ({
-                ...act,
-                scenes: act.scenes.map((scene) => scene.id === sceneId
-                  ? { ...scene, dialogueCues: savedCues }
-                  : scene),
-              })),
-            }))
-          }),
-        ),
       ])
       saved = true
     } catch (error) {
@@ -511,16 +872,10 @@ function App({ user }: { user: { name: string; email: string } }) {
       for (const [id, changes] of scriptChanges) {
         pendingScriptPatches.current.set(id, { ...changes, ...pendingScriptPatches.current.get(id) })
       }
-      for (const [sceneId, cues] of dialogueChanges) {
-        if (!pendingDialoguePatches.current.has(sceneId)) {
-          pendingDialoguePatches.current.set(sceneId, cues)
-        }
-      }
       setSaveMessage(error instanceof Error ? `Save failed: ${error.message}` : 'Save failed.')
     } finally {
       const hasPending = pendingPatches.current.size > 0
         || pendingScriptPatches.current.size > 0
-        || pendingDialoguePatches.current.size > 0
       setHasPendingChanges(hasPending)
       setIsSaving(false)
       if (saved) setSaveMessage(hasPending ? 'Unsaved changes' : 'Saved to database')
@@ -528,67 +883,125 @@ function App({ user }: { user: { name: string; email: string } }) {
   }
 
   const openScript = (id: string) => {
-    setShowProjects(false)
-    if (id === selectedScriptId) return
-    setIsLoading(true)
-    setScript(null)
-    setSelectedScriptId(id)
-    setActiveAct('ALL SCENES')
-    setSearch('')
+    navigateTo(projectPath(id))
   }
 
-  const createScript = async () => {
-    const title = window.prompt('Name your script', 'Untitled script')?.trim()
-    if (!title) return
+  const openEpisode = (episode: EpisodeRecord) => {
+    if (!script) return
+    navigateTo(projectPath(script.id, episode.id))
+  }
+
+  const openProjects = () => {
+    navigateTo('/')
+  }
+
+  const openCharacterBoard = (sceneId = '') => {
+    setCharacterBoardSceneId(sceneId)
+    setShowCharacterBoard(true)
+  }
+
+  const openCharacterPage = () => {
+    if (!script) return
+    navigateTo(characterBoardPath(script.id, route.episodeId || undefined))
+  }
+
+  const updateSceneCharacterIds = (sceneId: string, characterIds: string[]) => {
+    setScript((current) => current && ({
+      ...current,
+      acts: current.acts.map((act) => ({
+        ...act,
+        scenes: act.scenes.map((scene) => scene.id === sceneId ? { ...scene, characterIds } : scene),
+      })),
+    }))
+  }
+
+  const openCreateProject = () => {
+    setNewProjectTitle('')
+    setNewProjectType('movie')
+    setCreateProjectError('')
+    setShowCreateProject(true)
+  }
+
+  const createScript = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const title = newProjectTitle.trim()
+    if (!title || isCreatingProject) return
+    setIsCreatingProject(true)
+    setCreateProjectError('')
     setSaveMessage('Creating script…')
     try {
       const created = await request<ScriptSummary>('/api/scripts', {
         method: 'POST',
-        body: JSON.stringify({ title, runtimeSeconds: 7200 }),
+        body: JSON.stringify({ title, projectType: newProjectType }),
       })
       setScripts((current) => [created, ...current])
-      setScript(null)
-      setIsLoading(true)
-      setShowProjects(false)
-      setSelectedScriptId(created.id)
-      setActiveAct('ALL SCENES')
-      setSearch('')
+      setShowCreateProject(false)
+      setView(newProjectType === 'drama' ? 'grid' : 'timeline')
+      navigateTo(projectPath(created.id))
       setSaveMessage('Script created')
     } catch (error) {
-      setSaveMessage(error instanceof Error ? `Could not create script: ${error.message}` : 'Could not create script.')
+      const message = error instanceof Error ? error.message : 'Could not create script.'
+      setCreateProjectError(message)
+      setSaveMessage(`Could not create script: ${message}`)
+    } finally {
+      setIsCreatingProject(false)
     }
   }
 
-  const addAct = async () => {
-    if (!script) return
-    const title = window.prompt('Name this act', `Act ${script.acts.length + 1}`)?.trim()
-    if (!title) return
+  const addAct = async (): Promise<ActRecord | undefined> => {
+    if (!script) return undefined
+    const isDramaEpisode = script.projectType === 'drama'
+    if (isDramaEpisode && !route.episodeId) return undefined
+    const nextPosition = Math.max(-1, ...script.acts.map((act) => act.position)) + 1
+    const title = `Act ${toRomanNumeral(nextPosition + 1)}`
     setSaveMessage('Creating act…')
     try {
-      const created = await request<ActRecord>(`/api/acts?scriptId=${script.id}`, {
+      const query = new URLSearchParams({ scriptId: script.id })
+      if (isDramaEpisode) query.set('episodeId', route.episodeId)
+      const created = await request<ActRecord>(`/api/acts?${query}`, {
         method: 'POST',
         body: JSON.stringify({ title }),
       })
-      setScript((current) => current ? { ...current, acts: [...current.acts, { ...created, scenes: [] }] } : current)
+      const newAct = { ...created, scenes: [] }
+      setScript((current) => current ? { ...current, acts: [...current.acts, newAct] } : current)
       setActiveAct(created.title)
+      if (route.page === 'characters') navigateTo(projectPath(script.id, route.episodeId || undefined))
       setSaveMessage('Act saved to database')
+      return newAct
     } catch (error) {
       setSaveMessage(error instanceof Error ? `Could not create act: ${error.message}` : 'Could not create act.')
+      return undefined
     }
   }
 
-  const addScene = async () => {
-    if (!script) return
-    const act = actRecords.find((item) => item.title === activeAct) ?? actRecords[0]
-    if (!act) {
-      await addAct()
-      return
-    }
+  const openCreateEpisode = () => {
+    if (!script || script.projectType !== 'drama') return
+    setNewEpisodeSubtitle('')
+    setCreateEpisodeError('')
+    setShowCreateEpisode(true)
+  }
+
+  const openCreateScene = () => {
+    if (!script || actRecords.length === 0) return
+    const selectedAct = actRecords.find((act) => act.title === activeAct) ?? actRecords[0]
+    setNewSceneActId(selectedAct.id)
+    setNewSceneTitle(nextSceneTitle(selectedAct))
+    setCreateSceneError('')
+    setShowCreateScene(true)
+  }
+
+  const createScene = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const act = actRecords.find((item) => item.id === newSceneActId)
+    const title = newSceneTitle.trim()
+    if (!script || !act || !title || isCreatingScene) return
+    setIsCreatingScene(true)
+    setCreateSceneError('')
     setSaveMessage('Creating scene…')
     try {
-      const created = await request<SceneRecord>(`/api/scenes?actId=${act.id}`, {
+      const created = await request<SceneRecord>(`/api/scenes?actId=${encodeURIComponent(act.id)}`, {
         method: 'POST',
-        body: JSON.stringify({ title: 'New scene' }),
+        body: JSON.stringify({ title }),
       })
       setScript((current) => current ? {
         ...current,
@@ -596,12 +1009,68 @@ function App({ user }: { user: { name: string; email: string } }) {
           ? { ...item, scenes: [...item.scenes, { ...created, dialogueCues: [] }] }
           : item),
       } : current)
+      setShowCreateScene(false)
       setSelectedId(created.id)
-      setActiveAct('ALL SCENES')
+      setActiveAct(act.title)
       setSearch('')
+      if (route.page === 'characters') navigateTo(projectPath(script.id, route.episodeId || undefined))
       setSaveMessage('Scene saved to database')
     } catch (error) {
-      setSaveMessage(error instanceof Error ? `Could not create scene: ${error.message}` : 'Could not create scene.')
+      const message = error instanceof Error ? error.message : 'Could not create scene.'
+      setCreateSceneError(message)
+      setSaveMessage(`Could not create scene: ${message}`)
+    } finally {
+      setIsCreatingScene(false)
+    }
+  }
+
+  const createEpisode = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!script || script.projectType !== 'drama' || !newEpisodeSubtitle.trim() || isCreatingEpisode) return
+    setIsCreatingEpisode(true)
+    setCreateEpisodeError('')
+    setSaveMessage('Creating episode…')
+    try {
+      const created = await request<EpisodeRecord>(`/api/episodes?scriptId=${script.id}`, {
+        method: 'POST',
+        body: JSON.stringify({ subtitle: newEpisodeSubtitle.trim() }),
+      })
+      setShowCreateEpisode(false)
+      setSaveMessage('Episode created')
+      navigateTo(projectPath(script.id, created.id))
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not create episode.'
+      setCreateEpisodeError(message)
+      setSaveMessage(`Could not create episode: ${message}`)
+    } finally {
+      setIsCreatingEpisode(false)
+    }
+  }
+
+  const deleteProject = async (id: string, title: string) => {
+    if (!window.confirm(`Permanently delete "${title}" and all of its storyboard data?`)) return
+    try {
+      await request(`/api/scripts/${id}`, { method: 'DELETE' })
+      setScripts((current) => current.filter((item) => item.id !== id))
+      setLoadError('')
+    } catch (error) {
+      setLoadError(error instanceof Error ? `Could not delete project: ${error.message}` : 'Could not delete project.')
+    }
+  }
+
+  const deleteEpisode = async (episode: EpisodeRecord) => {
+    const episodeName = episode.subtitle ? `${episode.title}: ${episode.subtitle}` : episode.title
+    if (!window.confirm(`Permanently delete "${episodeName}" and all of its acts, scenes, and dialogue?`)) return
+    try {
+      await request(`/api/episodes/${episode.id}`, { method: 'DELETE' })
+      setScript((current) => current && ({
+        ...current,
+        episodes: current.episodes.filter((item) => item.id !== episode.id),
+      }))
+      setLoadError('')
+      setSaveMessage('Episode deleted')
+    } catch (error) {
+      setLoadError(error instanceof Error ? `Could not delete episode: ${error.message}` : 'Could not delete episode.')
     }
   }
 
@@ -631,11 +1100,9 @@ function App({ user }: { user: { name: string; email: string } }) {
 
     try {
       pendingPatches.current.delete(id)
-      pendingDialoguePatches.current.delete(id)
       setHasPendingChanges(
         pendingPatches.current.size > 0
-          || pendingScriptPatches.current.size > 0
-          || pendingDialoguePatches.current.size > 0,
+          || pendingScriptPatches.current.size > 0,
       )
       await request(`/api/scenes/${id}`, { method: 'DELETE' })
       setScript((current) => current && ({
@@ -653,64 +1120,179 @@ function App({ user }: { user: { name: string; email: string } }) {
     }
   }
 
-  const saveDialogue = (scene: SceneView, cues: DialogueCueRecord[]) => {
-    if (!script) return
+  const saveDialogue = async (scene: SceneView, cues: DialogueCueRecord[]) => {
+    if (!script) throw new Error('Open a project before saving dialogue.')
+    setSaveMessage('Saving dialogue…')
+    try {
+      const savedCues = await request<DialogueCueRecord[]>(`/api/dialogue?sceneId=${encodeURIComponent(scene.id)}`, {
+        method: 'PUT',
+        body: JSON.stringify(cues.map(({ audioUrl: _audioUrl, sceneId: _sceneId, ...cue }, position) => ({
+          ...cue,
+          position,
+        }))),
+      })
+      setScript((current) => current && ({
+        ...current,
+        acts: current.acts.map((act) => ({
+          ...act,
+          scenes: act.scenes.map((item) => item.id === scene.id
+            ? { ...item, dialogueCues: savedCues }
+            : item),
+        })),
+      }))
+      setSaveMessage('Dialogue saved')
+      return savedCues
+    } catch (error) {
+      setSaveMessage(error instanceof Error ? `Could not save dialogue: ${error.message}` : 'Could not save dialogue.')
+      throw error
+    }
+  }
+
+  const editDialogue = (scene: SceneView, cue?: DialogueCueRecord) => {
+    setDialogueEditor({ sceneId: scene.id, ...(cue ? { cueId: cue.id } : {}) })
+  }
+
+  const saveDialogueCue = async (scene: SceneView, cue: DialogueCueRecord) => {
+    const currentCues = [...scene.dialogueCues].sort((left, right) => left.position - right.position)
+    const cueIndex = currentCues.findIndex((existing) => existing.id === cue.id)
+    const savedCueIndex = cueIndex === -1 ? currentCues.length : cueIndex
+    if (cueIndex === -1) currentCues.push(cue)
+    else currentCues[savedCueIndex] = cue
+    const nextCue = currentCues[savedCueIndex]
+    if (nextCue.overlapGroupId) {
+      const nextGroupCue = currentCues[savedCueIndex + 1]
+      if (nextGroupCue?.overlapGroupId === nextCue.overlapGroupId && nextGroupCue.overlapStart !== null) {
+        currentCues[savedCueIndex + 1] = {
+          ...nextGroupCue,
+          overlapStart: Math.min(nextGroupCue.overlapStart ?? 0, nextCue.line.length),
+        }
+      }
+    }
+    const savedCues = await saveDialogue(scene, currentCues)
+    const savedCue = savedCues.find((saved) => saved.id === cue.id)
+    if (!savedCue) throw new Error('The saved dialogue could not be found.')
+    return savedCue
+  }
+
+  const updateDialogueCue = (sceneId: string, cue: DialogueCueRecord) => {
     setScript((current) => current && ({
       ...current,
       acts: current.acts.map((act) => ({
         ...act,
-        scenes: act.scenes.map((item) => item.id === scene.id
-          ? { ...item, dialogueCues: cues }
-          : item),
+        scenes: act.scenes.map((scene) => scene.id === sceneId
+          ? { ...scene, dialogueCues: scene.dialogueCues.map((item) => item.id === cue.id ? cue : item) }
+          : scene),
       })),
     }))
-    pendingDialoguePatches.current.set(scene.id, cues)
-    setHasPendingChanges(true)
-    setSaveMessage('Unsaved changes')
   }
 
-  const editDialogue = (scene: SceneView, cue?: DialogueCueRecord) => {
-    const speaker = window.prompt('Speaker', cue?.speaker ?? '')
-    if (speaker === null) return
-    const timecode = window.prompt('Timecode (MM:SS)', cue?.timecode ?? formatTime(scene.startSeconds))
-    if (timecode === null) return
-    const match = /^(\d{1,4}):([0-5]\d)$/.exec(timecode.trim())
-    if (!match) {
-      window.alert('Enter a timecode in MM:SS format, such as 01:24.')
-      return
+  const removeDialogue = async (scene: SceneView, cue: DialogueCueRecord) => {
+    if (!window.confirm(`Remove ${cue.speaker}'s dialogue?`)) return
+    const remainingCues = scene.dialogueCues
+      .filter((existing) => existing.id !== cue.id)
+      .map((existing) => existing.overlapGroupId === cue.overlapGroupId && cue.overlapGroupId
+        ? { ...existing, overlapGroupId: null, overlapStart: null }
+        : existing)
+    try {
+      await saveDialogue(scene, remainingCues)
+    } catch (error) {
+      setSaveMessage(error instanceof Error ? `Could not remove dialogue: ${error.message}` : 'Could not remove dialogue.')
     }
-    const line = window.prompt('Dialogue', cue?.line ?? '')
-    if (line === null) return
-    const delivery = window.prompt('Delivery notes', cue?.delivery ?? '')
-    if (delivery === null) return
-    if (!speaker.trim() || !line.trim()) {
-      window.alert('A speaker and dialogue line are required.')
-      return
-    }
+  }
 
-    const seconds = Number(match[1]) * 60 + Number(match[2])
-    const nextCue: DialogueCueRecord = {
-      id: cue?.id ?? crypto.randomUUID(),
+  const saveArgumentOverlap = async (scene: SceneView, groupedCues: DialogueCueRecord[]) => {
+    const updates = new Map(groupedCues.map((cue) => [cue.id, cue]))
+    if (updates.size !== groupedCues.length || groupedCues.some((cue) => !scene.dialogueCues.some((item) => item.id === cue.id))) {
+      throw new Error('The selected dialogue has changed. Close this form and try again.')
+    }
+    const currentCues = new Map(scene.dialogueCues.map((cue) => [cue.id, cue]))
+    const cueOrder = argumentOverlapEditor?.sceneId === scene.id
+      ? argumentOverlapEditor.cueOrder
+      : [...scene.dialogueCues].sort((left, right) => left.position - right.position).map((cue) => cue.id)
+    const orderedCues = cueOrder.flatMap((cueId) => {
+      const cue = updates.get(cueId) ?? currentCues.get(cueId)
+      return cue ? [cue] : []
+    })
+    if (orderedCues.length !== scene.dialogueCues.length) {
+      throw new Error('The selected dialogue has changed. Close this form and try again.')
+    }
+    await saveDialogue(scene, orderedCues)
+  }
+
+  const createArgumentOverlap = (scene: SceneView, sourceCueId: string, targetCueId: string) => {
+    const originalOrder = [...scene.dialogueCues].sort((left, right) => left.position - right.position)
+    const sourceIndex = originalOrder.findIndex((cue) => cue.id === sourceCueId)
+    const targetIndex = originalOrder.findIndex((cue) => cue.id === targetCueId)
+    const sourceCue = originalOrder[sourceIndex]
+    const targetCue = originalOrder[targetIndex]
+    if (sourceIndex < 0 || targetIndex < 0 || sourceIndex === targetIndex || !sourceCue || !targetCue || sourceCue.overlapGroupId) return
+
+    const cueOrder = [...originalOrder]
+    cueOrder.splice(sourceIndex, 1)
+    let groupId = targetCue.overlapGroupId ?? undefined
+    let groupCueIds: string[]
+    if (groupId) {
+      const groupCues = cueOrder.filter((cue) => cue.overlapGroupId === groupId)
+      if (groupCues.length < 2) return
+      const groupStartIndex = cueOrder.findIndex((cue) => cue.overlapGroupId === groupId)
+      const shouldInsertBefore = sourceIndex < targetIndex
+      cueOrder.splice(groupStartIndex + (shouldInsertBefore ? 0 : groupCues.length), 0, sourceCue)
+      groupCueIds = cueOrder
+        .filter((cue) => cue.overlapGroupId === groupId || cue.id === sourceCueId)
+        .map((cue) => cue.id)
+    } else {
+      const adjustedTargetIndex = cueOrder.findIndex((cue) => cue.id === targetCueId)
+      const shouldInsertBefore = sourceIndex < targetIndex
+      cueOrder.splice(adjustedTargetIndex + (shouldInsertBefore ? 0 : 1), 0, sourceCue)
+      groupId = undefined
+      groupCueIds = shouldInsertBefore ? [sourceCueId, targetCueId] : [targetCueId, sourceCueId]
+    }
+    setArgumentOverlapEditor({
       sceneId: scene.id,
-      position: cue?.position ?? scene.dialogueCues.length,
-      timecode: timecode.trim(),
-      seconds,
-      speaker: speaker.trim(),
-      line: line.trim(),
-      delivery: delivery.trim(),
-    }
-    const nextCues = cue
-      ? scene.dialogueCues.map((existing) => existing.id === cue.id ? nextCue : existing)
-      : [...scene.dialogueCues, nextCue]
-    void saveDialogue(scene, nextCues)
+      cueIds: groupCueIds,
+      cueOrder: cueOrder.map((cue) => cue.id),
+      ...(groupId ? { groupId } : {}),
+    })
   }
 
-  const removeDialogue = (scene: SceneView, cue: DialogueCueRecord) => {
-    if (!window.confirm(`Remove ${cue.speaker}'s dialogue at ${cue.timecode}?`)) return
-    void saveDialogue(scene, scene.dialogueCues.filter((existing) => existing.id !== cue.id))
+  const editArgumentOverlap = (scene: SceneView, groupId: string) => {
+    const cueOrder = [...scene.dialogueCues].sort((left, right) => left.position - right.position).map((cue) => cue.id)
+    const cueIds = scene.dialogueCues
+      .filter((cue) => cue.overlapGroupId === groupId)
+      .sort((left, right) => left.position - right.position)
+      .map((cue) => cue.id)
+    if (cueIds.length < 2) return
+    setArgumentOverlapEditor({ sceneId: scene.id, cueIds, cueOrder, groupId })
+  }
+
+  const ungroupArgument = async (scene: SceneView, groupId: string) => {
+    try {
+      await saveDialogue(scene, scene.dialogueCues.map((cue) => cue.overlapGroupId === groupId
+        ? { ...cue, overlapGroupId: null, overlapStart: null }
+        : cue))
+    } catch (error) {
+      setSaveMessage(error instanceof Error ? `Could not ungroup dialogue: ${error.message}` : 'Could not ungroup dialogue.')
+    }
+  }
+
+  const reorderDialogue = async (scene: SceneView, sourceCueId: string, targetCueId: string, insertAfter: boolean) => {
+    const orderedCues = [...scene.dialogueCues].sort((left, right) => left.position - right.position)
+    const sourceIndex = orderedCues.findIndex((item) => item.id === sourceCueId)
+    const targetIndex = orderedCues.findIndex((item) => item.id === targetCueId)
+    if (sourceIndex < 0 || targetIndex < 0 || sourceIndex === targetIndex) return
+    if (orderedCues[sourceIndex].overlapGroupId || orderedCues[targetIndex].overlapGroupId) return
+    const [movingCue] = orderedCues.splice(sourceIndex, 1)
+    const adjustedTargetIndex = orderedCues.findIndex((item) => item.id === targetCueId)
+    orderedCues.splice(adjustedTargetIndex + (insertAfter ? 1 : 0), 0, movingCue)
+    try {
+      await saveDialogue(scene, orderedCues)
+    } catch (error) {
+      setSaveMessage(error instanceof Error ? `Could not rearrange dialogue: ${error.message}` : 'Could not rearrange dialogue.')
+    }
   }
 
   const filterAct = (act: string) => {
+    setStoryboardView('grid')
     setActiveAct(act)
     if (act !== 'ALL SCENES') {
       const firstInAct = scenes.find((scene) => scene.act === act)
@@ -753,8 +1335,10 @@ function App({ user }: { user: { name: string; email: string } }) {
           >
             {scripts.map((item) => <option value={item.id} key={item.id}>{item.title}</option>)}
           </select>}
-          <div className="project-meta"><span className="status-dot" /> {script ? `${formatTime(script.runtimeSeconds)} runtime` : 'Persistent workspace'}</div>
-          <button className="project-create-button" onClick={() => void createScript()}>+ New script</button>
+          <div className="project-meta"><span className="status-dot" /> {script
+            ? `${formatTime(script.runtimeSeconds)} ${script.projectType === 'drama' ? 'per episode' : 'runtime'}`
+            : 'Persistent workspace'}</div>
+          <button className="project-create-button" onClick={openCreateProject}>+ New project</button>
         </div>
 
         <div className="sidebar-section-heading">
@@ -781,7 +1365,7 @@ function App({ user }: { user: { name: string; email: string } }) {
               <span className="act-count">{count}</span>
             </button>
           ))}
-          <button className="act-link add-act-link" disabled={!script} onClick={() => void addAct()}>
+          <button className="act-link add-act-link" disabled={!script || (isDramaProject && !route.episodeId)} onClick={() => void addAct()}>
             <span className="act-dot" /><span>+ Add act</span>
           </button>
         </nav>
@@ -793,7 +1377,10 @@ function App({ user }: { user: { name: string; email: string } }) {
             <button
               key={scene.id}
               className={`scene-nav-item ${scene.id === selectedScene?.id ? 'selected' : ''}`}
-              onClick={() => setSelectedId(scene.id)}
+              onClick={() => {
+                setStoryboardView('grid')
+                setSelectedId(scene.id)
+              }}
             >
               <span className="scene-nav-number">{String(scene.position + 1).padStart(2, '0')}</span>
               <span className="scene-nav-text">
@@ -815,12 +1402,24 @@ function App({ user }: { user: { name: string; email: string } }) {
       <main className="workspace">
         <header className="topbar">
           <div className="breadcrumb">
-            {showProjects
+            {!route.projectId
               ? <strong>Projects</strong>
+              : showProjects
+                ? <>
+                    <button className="breadcrumb-link" type="button" onClick={openProjects}>Projects</button>
+                    <span className="breadcrumb-slash">/</span>
+                    <strong>{script?.title ?? 'Drama'}</strong>
+                  </>
               : <>
-                  <button className="breadcrumb-link" type="button" onClick={() => setShowProjects(true)}>Projects</button>
+                  <button className="breadcrumb-link" type="button" onClick={openProjects}>Projects</button>
                   <span className="breadcrumb-slash">/</span>
-                  <strong>{script?.title ?? 'Storyboard'}</strong>
+                  {isDramaEpisodeView && script
+                    ? <>
+                        <button className="breadcrumb-link" type="button" onClick={() => navigateTo(projectPath(script.id))}>{script.title}</button>
+                        <span className="breadcrumb-slash">/</span>
+                        <strong>{currentEpisode?.title ?? 'Episode'}</strong>
+                      </>
+                    : <strong>{script?.title ?? 'Storyboard'}</strong>}
                 </>}
           </div>
           <div className="topbar-actions">
@@ -839,13 +1438,74 @@ function App({ user }: { user: { name: string; email: string } }) {
 
         {showProjects ? (
           <div className="workspace-scroll projects-scroll">
+            {route.projectId && isDramaRoute && !route.episodeId ? (
+              !script || script.projectType !== 'drama'
+                ? <p className="projects-message" role="status">Opening drama board…</p>
+                : (
+              <>
+                <section className="page-heading">
+                  <div>
+                    <div className="eyebrow"><span className="eyebrow-line" /> DRAMA BOARD <span className="eyebrow-line" /></div>
+                    <h1>{script.title}</h1>
+                    <p className="page-subtitle">Choose an episode storyboard or add a new {formatTime(script.runtimeSeconds)} episode.</p>
+                  </div>
+                  <div className="page-heading-actions">
+                    <button className="button button-outline" onClick={openCharacterPage}>
+                      <Icon name="users" size={16} /> Character board
+                    </button>
+                    <button className="button button-primary" onClick={openCreateEpisode}>
+                      <Icon name="plus" size={17} /> Add episode
+                    </button>
+                  </div>
+                </section>
+                {loadError && <p className="projects-error" role="alert">{loadError}</p>}
+                {script.episodes.length === 0 && (
+                  <div className="projects-empty">
+                    <Icon name="film" size={24} />
+                    <strong>No episodes yet</strong>
+                    <span>Add the first episode to start building your drama board.</span>
+                    <button className="button button-primary" onClick={openCreateEpisode}>
+                      <Icon name="plus" size={16} /> Add episode
+                    </button>
+                  </div>
+                )}
+                {script.episodes.length > 0 && (
+                  <section className="project-list-grid" aria-label="Drama episodes">
+                    {script.episodes.map((episode) => (
+                      <article className="project-list-card" key={episode.id}>
+                        <button className="project-list-item" onClick={() => openEpisode(episode)}>
+                          <span className="project-list-topline">
+                            <span>EPISODE {episode.position + 1}</span>
+                            <span>{formatTime(script.runtimeSeconds)} runtime</span>
+                          </span>
+                          <strong>{episode.subtitle || episode.title}</strong>
+                          <span className="project-list-logline">{episode.title} · Acts and scenes</span>
+                          <span className="project-list-open">Open episode <Icon name="arrow" size={14} /></span>
+                        </button>
+                        <button
+                          className="project-list-delete"
+                          type="button"
+                          aria-label={`Delete ${episode.title}`}
+                          title={`Delete ${episode.title}`}
+                          onClick={() => void deleteEpisode(episode)}
+                        >
+                          <Icon name="trash" size={15} />
+                        </button>
+                      </article>
+                    ))}
+                  </section>
+                )}
+              </>
+                )
+            ) : (
+              <>
             <section className="page-heading">
               <div>
                 <div className="eyebrow"><span className="eyebrow-line" /> YOUR WORKSPACE <span className="eyebrow-line" /></div>
                 <h1>All projects</h1>
-                <p className="page-subtitle">Open a storyboard or start a new script.</p>
+                <p className="page-subtitle">Open a storyboard or start a new project.</p>
               </div>
-              <button className="button button-primary" onClick={() => void createScript()}>
+              <button className="button button-primary" onClick={openCreateProject}>
                 <Icon name="plus" size={17} /> New project
               </button>
             </section>
@@ -856,7 +1516,7 @@ function App({ user }: { user: { name: string; email: string } }) {
                 <Icon name="film" size={24} />
                 <strong>No projects yet</strong>
                 <span>Create a project to begin building a storyboard.</span>
-                <button className="button button-primary" onClick={() => void createScript()}>
+                <button className="button button-primary" onClick={openCreateProject}>
                   <Icon name="plus" size={16} /> Create project
                 </button>
               </div>
@@ -864,30 +1524,70 @@ function App({ user }: { user: { name: string; email: string } }) {
             {scripts.length > 0 && (
               <section className="project-list-grid" aria-label="All projects">
                 {scripts.map((item) => (
-                  <button className="project-list-item" key={item.id} onClick={() => openScript(item.id)}>
-                    <span className="project-list-topline">
-                      <span>STORYBOARD</span>
-                      <span>{formatTime(item.runtimeSeconds)} runtime</span>
-                    </span>
-                    <strong>{item.title}</strong>
-                    <span className="project-list-logline">{item.logline || 'No logline added yet.'}</span>
-                    <span className="project-list-open">Open project <Icon name="arrow" size={14} /></span>
-                  </button>
+                  <article className="project-list-card" key={item.id}>
+                    <button className="project-list-item" onClick={() => openScript(item.id)}>
+                      <span className="project-list-topline">
+                        <span>{item.projectType.toUpperCase()}</span>
+                        <span>{item.projectType === 'drama' ? `${formatTime(item.runtimeSeconds)} / episode` : `${formatTime(item.runtimeSeconds)} runtime`}</span>
+                      </span>
+                      <strong>{item.title}</strong>
+                      <span className="project-list-logline">{item.logline || 'No logline added yet.'}</span>
+                      <span className="project-list-open">Open project <Icon name="arrow" size={14} /></span>
+                    </button>
+                    <button
+                      className="project-list-delete"
+                      type="button"
+                      aria-label={`Delete project ${item.title}`}
+                      title={`Delete project ${item.title}`}
+                      onClick={() => void deleteProject(item.id, item.title)}
+                    >
+                      <Icon name="trash" size={15} />
+                    </button>
+                  </article>
                 ))}
               </section>
             )}
+              </>
+            )}
+          </div>
+        ) : selectedScriptId && !script && !loadError ? (
+          <div className="workspace-scroll">
+            <p className="projects-message" role="status">Opening project…</p>
           </div>
         ) : (
         <div className="workspace-scroll">
           <section className="page-heading">
             <div>
               <div className="eyebrow"><span className="eyebrow-line" /> VISUAL DEVELOPMENT <span className="eyebrow-line" /></div>
-              <h1>Storyboard <span>Studio</span></h1>
-              <p className="page-subtitle">Shape the world, one frame and one thoughtful detail at a time.</p>
+              <h1>{view === 'characters'
+                ? 'Character'
+                : isDramaEpisodeView
+                  ? currentEpisode?.title ?? 'Episode'
+                  : script?.projectType === 'reel' ? 'Reel' : 'Movie'} <span>Board</span></h1>
+              <p className="page-subtitle">
+                {view === 'characters'
+                  ? `Character details for ${isDramaEpisodeView ? currentEpisode?.title ?? 'this episode' : script?.title ?? 'this project'}.`
+                  : isDramaEpisodeView
+                    ? `${currentEpisode?.subtitle ? `${currentEpisode.subtitle} · ` : ''}Acts and scenes for this ${formatTime(script?.runtimeSeconds ?? 3600)} episode.`
+                    : 'Shape the world, one frame and one thoughtful detail at a time.'}
+              </p>
             </div>
-            <button className="button button-primary" onClick={() => void addScene()} disabled={!script}>
-              <Icon name="plus" size={17} /> Add scene
-            </button>
+            <div className="page-heading-actions">
+              <button
+                className="button button-outline"
+                onClick={() => openCharacterBoard()}
+                disabled={!script}
+              >
+                <Icon name="plus" size={17} /> Add character
+              </button>
+              <button
+                className="button button-primary"
+                onClick={() => void (actRecords.length === 0 ? addAct() : openCreateScene())}
+                disabled={!script}
+              >
+                <Icon name="plus" size={17} /> {actRecords.length === 0 ? 'Add act' : 'Add scene'}
+              </button>
+            </div>
           </section>
 
           <section className="logline-card">
@@ -906,7 +1606,7 @@ function App({ user }: { user: { name: string; email: string } }) {
             </div>
             <div className="logline-runtime">
               <strong>{formatTime(script?.runtimeSeconds ?? 7200)}</strong>
-              <label>RUNTIME
+              <label>{script?.projectType === 'drama' ? 'EPISODE RUNTIME' : 'RUNTIME'}
                 <input
                   type="number"
                   aria-label="Runtime in minutes"
@@ -927,23 +1627,58 @@ function App({ user }: { user: { name: string; email: string } }) {
           </section>
 
           <section className="stats-row" aria-label="Project summary">
-            <div className="stat-block"><span className="stat-number">{scenes.length.toString().padStart(2, '0')}</span><span className="stat-label">SCENES</span></div>
+            <button
+              type="button"
+              className={`stat-block stat-block-button ${view === 'grid' && activeAct === 'ALL SCENES' ? 'stat-block-button-active' : ''}`}
+              aria-label={`Show all ${scenes.length} scenes`}
+              aria-pressed={view === 'grid' && activeAct === 'ALL SCENES'}
+              onClick={() => {
+                setActiveAct('ALL SCENES')
+                setStoryboardView('grid')
+              }}
+            >
+              <span className="stat-number">{scenes.length.toString().padStart(2, '0')}</span>
+              <span className="stat-label">SCENES</span>
+            </button>
             <div className="stat-divider" />
             <div className="stat-block"><span className="stat-number">{new Set(scenes.map((scene) => scene.location)).size.toString().padStart(2, '0')}</span><span className="stat-label">LOCATIONS</span></div>
             <div className="stat-divider" />
             <div className="stat-block"><span className="stat-number">{scenes.reduce((sum, scene) => sum + scene.props.length, 0).toString().padStart(2, '0')}</span><span className="stat-label">PROP IDEAS</span></div>
+            <div className="stat-divider" />
+            <button
+              type="button"
+              className={`stat-block stat-block-button ${view === 'characters' ? 'stat-block-button-active' : ''}`}
+              aria-label={`Show character list with ${characters.length} characters`}
+              aria-pressed={view === 'characters'}
+              onClick={openCharacterPage}
+            >
+              <span className="stat-number">{characters.length.toString().padStart(2, '0')}</span>
+              <span className="stat-label">CHARACTERS</span>
+            </button>
             <div className="view-switch" role="group" aria-label="Storyboard layout">
-              <button className={view === 'grid' ? 'view-active' : ''} onClick={() => setView('grid')} aria-label="Grid view"><Icon name="grid" size={16} /></button>
-              <button className={view === 'list' ? 'view-active' : ''} onClick={() => setView('list')} aria-label="List view" title="List view"><Icon name="list" size={17} /></button>
-              <button className={view === 'timeline' ? 'view-active' : ''} onClick={() => setView('timeline')} aria-label="Conversation timeline view" title="Conversation timeline"><Icon name="timeline" size={17} /></button>
+              <button className={view === 'grid' ? 'view-active' : ''} onClick={() => setStoryboardView('grid')} aria-label="Grid view"><Icon name="grid" size={16} /></button>
+              <button className={view === 'list' ? 'view-active' : ''} onClick={() => setStoryboardView('list')} aria-label="List view" title="List view"><Icon name="list" size={17} /></button>
+              <button className={view === 'timeline' ? 'view-active' : ''} onClick={() => setStoryboardView('timeline')} aria-label="Conversation timeline view" title="Conversation timeline"><Icon name="timeline" size={17} /></button>
             </div>
           </section>
 
+          {view === 'characters' && script ? (
+            <CharacterListPage
+              script={script}
+              episodeId={route.episodeId || undefined}
+              characters={characters}
+              isLoading={isLoadingCharacters}
+              loadError={charactersLoadError}
+              onCharacterUpdated={(updated) => setCharacters((current) => current.map((character) => character.id === updated.id ? updated : character))}
+            />
+          ) : <>
           <div className="board-toolbar">
             <div>
               <h2>{view === 'timeline' ? 'Conversation timeline' : activeAct === 'ALL SCENES' ? 'Scene board' : activeAct}</h2>
               <span className="toolbar-subtitle">
-                {loadError || (isLoading ? 'Loading your scripts…' : view === 'timeline' ? 'Follow every scripted line across the runtime' : 'Choose Save to keep your storyboard changes.')}
+                {loadError || (isLoading ? 'Loading your scripts…' : view === 'timeline'
+                  ? script?.projectType === 'drama' ? 'Follow the selected episode across its 60-minute runtime' : 'Follow every scripted line across the runtime'
+                  : script?.projectType === 'drama' ? 'Each episode is its own 60-minute storyboard.' : 'Choose Save to keep your storyboard changes.')}
               </span>
             </div>
             <label className="search-field">
@@ -963,6 +1698,7 @@ function App({ user }: { user: { name: string; email: string } }) {
               scenes={filteredScenes}
               allScenes={scenes}
               runtimeSeconds={script?.runtimeSeconds ?? 7200}
+              runtimeLabel={isDramaEpisodeView ? 'EPISODE RUNTIME' : 'FEATURE RUNTIME'}
               speakers={speakers}
               selectedId={selectedScene?.id ?? ''}
               onSelect={setSelectedId}
@@ -970,6 +1706,10 @@ function App({ user }: { user: { name: string; email: string } }) {
               onSpeakerChange={setActiveSpeaker}
               onEditDialogue={editDialogue}
               onDeleteDialogue={removeDialogue}
+              onReorderDialogue={reorderDialogue}
+              onCreateOverlapGroup={createArgumentOverlap}
+              onEditOverlapGroup={editArgumentOverlap}
+              onUngroupOverlapGroup={ungroupArgument}
             />
           ) : (
           <section className={`scene-board ${view === 'list' ? 'scene-board-list' : ''}`}>
@@ -1004,18 +1744,31 @@ function App({ user }: { user: { name: string; email: string } }) {
               <div className="empty-board">
                 <Icon name="search" size={24} />
                 <strong>{script ? (search ? 'No scenes found' : 'This script has no scenes yet') : 'No scripts yet'}</strong>
-                <span>{script ? (search ? 'Try a different title, location, or prop.' : 'Add an act, then create a scene.') : 'Create a script to start building your story.'}</span>
-                {!script && <button className="button button-primary" onClick={() => void createScript()}>Create script</button>}
+                <span>{script
+                  ? search
+                    ? 'Try a different title, location, or prop.'
+                    : actRecords.length === 0
+                      ? isDramaEpisodeView ? 'Add an act to start this episode storyboard.' : 'Add an act, then create a scene.'
+                      : isDramaEpisodeView ? 'Add scenes to this episode storyboard.' : 'Add scenes to this storyboard.'
+                  : 'Create a project to start building your story.'}</span>
+                {!script && <button className="button button-primary" onClick={openCreateProject}>Create project</button>}
+                {script && !search && actRecords.length === 0 && (
+                  <button className="button button-primary" onClick={() => void addAct()}>Add act</button>
+                )}
+                {script && !search && actRecords.length > 0 && (
+                  <button className="button button-primary" onClick={openCreateScene}>Add scene</button>
+                )}
               </div>
             )}
           </section>
           )}
-          <footer className="board-footer">A LIVING DOCUMENT <span>·</span> Keep adding detail as the film takes shape.</footer>
+          <footer className="board-footer">A LIVING DOCUMENT <span>·</span> Keep adding detail as the story takes shape.</footer>
+          </>}
         </div>
         )}
       </main>
 
-      {!showProjects && selectedScene && (
+      {!showProjects && view !== 'characters' && selectedScene && (
         <aside className="inspector">
           <div className="inspector-header">
             <div>
@@ -1120,7 +1873,10 @@ function App({ user }: { user: { name: string; email: string } }) {
           </label>
 
           <div className="field-label props-label">
-            <div className="field-title-row"><span>PROPS & BUSINESS</span><span className="prop-count">{selectedScene.props.length} ideas</span></div>
+            <div className="field-title-row">
+              <span>PROPS & BUSINESS</span>
+              <span className="prop-count">{selectedScene.props.length} ideas</span>
+            </div>
             <div className="prop-list">
               {selectedScene.props.map((prop) => (
                 <span className="prop-chip" key={prop}>
@@ -1173,6 +1929,267 @@ function App({ user }: { user: { name: string; email: string } }) {
             {isSaving ? 'Saving…' : 'Save changes'}
           </button>
         </div>
+      )}
+      {showCreateProject && (
+        <div
+          className="project-modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !isCreatingProject) setShowCreateProject(false)
+          }}
+        >
+          <section className="project-modal" role="dialog" aria-modal="true" aria-labelledby="create-project-title">
+            <div className="project-modal-heading">
+              <div>
+                <span className="project-modal-kicker">START A STORYBOARD</span>
+                <h2 id="create-project-title">New project</h2>
+              </div>
+              <button
+                type="button"
+                className="project-modal-close"
+                aria-label="Close new project dialog"
+                disabled={isCreatingProject}
+                onClick={() => setShowCreateProject(false)}
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </div>
+            <form onSubmit={(event) => void createScript(event)}>
+              <label className="project-modal-name">
+                STORYBOARD NAME
+                <input
+                  autoFocus
+                  required
+                  maxLength={200}
+                  value={newProjectTitle}
+                  onChange={(event) => setNewProjectTitle(event.target.value)}
+                  placeholder="Give your project a name"
+                />
+              </label>
+              <fieldset className="project-type-picker">
+                <legend>CHOOSE A FORMAT</legend>
+                <label className={`project-type-option ${newProjectType === 'movie' ? 'project-type-option-selected' : ''}`}>
+                  <input
+                    type="radio"
+                    name="project-type"
+                    value="movie"
+                    checked={newProjectType === 'movie'}
+                    onChange={() => setNewProjectType('movie')}
+                  />
+                  <span className="project-type-option-copy">
+                    <strong>Movie</strong>
+                    <small>Feature-length storyboard</small>
+                  </span>
+                  <span className="project-type-runtime">120 min</span>
+                </label>
+                <label className={`project-type-option ${newProjectType === 'reel' ? 'project-type-option-selected' : ''}`}>
+                  <input
+                    type="radio"
+                    name="project-type"
+                    value="reel"
+                    checked={newProjectType === 'reel'}
+                    onChange={() => setNewProjectType('reel')}
+                  />
+                  <span className="project-type-option-copy">
+                    <strong>Reel</strong>
+                    <small>Short-form storyboard</small>
+                  </span>
+                  <span className="project-type-runtime">2 min</span>
+                </label>
+                <label className={`project-type-option ${newProjectType === 'drama' ? 'project-type-option-selected' : ''}`}>
+                  <input
+                    type="radio"
+                    name="project-type"
+                    value="drama"
+                    checked={newProjectType === 'drama'}
+                    onChange={() => setNewProjectType('drama')}
+                  />
+                  <span className="project-type-option-copy">
+                    <strong>Drama series</strong>
+                    <small>A separate 60-minute storyboard for each episode</small>
+                  </span>
+                  <span className="project-type-runtime">60 min / ep</span>
+                </label>
+              </fieldset>
+              {createProjectError && <p className="project-modal-error" role="alert">{createProjectError}</p>}
+              <div className="project-modal-actions">
+                <button
+                  className="button button-outline"
+                  type="button"
+                  disabled={isCreatingProject}
+                  onClick={() => setShowCreateProject(false)}
+                >
+                  Cancel
+                </button>
+                <button className="button button-primary" type="submit" disabled={!newProjectTitle.trim() || isCreatingProject}>
+                  {isCreatingProject ? 'Creating…' : 'Create project'}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+      {showCreateEpisode && (
+        <div
+          className="project-modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !isCreatingEpisode) setShowCreateEpisode(false)
+          }}
+        >
+          <section className="project-modal" role="dialog" aria-modal="true" aria-labelledby="create-episode-title">
+            <div className="project-modal-heading">
+              <div>
+                <span className="project-modal-kicker">DRAMA BOARD</span>
+                <h2 id="create-episode-title">{script?.episodes.length === 0 ? 'Create first episode' : 'Create episode'}</h2>
+              </div>
+              <button
+                type="button"
+                className="project-modal-close"
+                aria-label="Close create episode dialog"
+                disabled={isCreatingEpisode}
+                onClick={() => setShowCreateEpisode(false)}
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </div>
+            <form onSubmit={(event) => void createEpisode(event)}>
+              <label className="project-modal-name">
+                EPISODE SUBTITLE
+                <input
+                  autoFocus
+                  required
+                  maxLength={200}
+                  value={newEpisodeSubtitle}
+                  onChange={(event) => setNewEpisodeSubtitle(event.target.value)}
+                  placeholder="For example, The Arrival"
+                />
+              </label>
+              <p className="project-modal-hint">
+                This will be saved as {script?.episodes.length === 0 ? 'Episode 1' : `Episode ${(script?.episodes.length ?? 0) + 1}`}.
+              </p>
+              {createEpisodeError && <p className="project-modal-error" role="alert">{createEpisodeError}</p>}
+              <div className="project-modal-actions">
+                <button
+                  className="button button-outline"
+                  type="button"
+                  disabled={isCreatingEpisode}
+                  onClick={() => setShowCreateEpisode(false)}
+                >
+                  Cancel
+                </button>
+                <button className="button button-primary" type="submit" disabled={!newEpisodeSubtitle.trim() || isCreatingEpisode}>
+                  {isCreatingEpisode ? 'Creating…' : 'Create episode'}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+      {showCreateScene && (
+        <div
+          className="project-modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !isCreatingScene) setShowCreateScene(false)
+          }}
+        >
+          <section className="project-modal" role="dialog" aria-modal="true" aria-labelledby="create-scene-title">
+            <div className="project-modal-heading">
+              <div>
+                <span className="project-modal-kicker">STORYBOARD</span>
+                <h2 id="create-scene-title">Add scene</h2>
+              </div>
+              <button
+                type="button"
+                className="project-modal-close"
+                aria-label="Close add scene dialog"
+                disabled={isCreatingScene}
+                onClick={() => setShowCreateScene(false)}
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </div>
+            <form onSubmit={(event) => void createScene(event)}>
+              <label className="project-modal-name">
+                SCENE TITLE
+                <input
+                  autoFocus
+                  required
+                  maxLength={200}
+                  value={newSceneTitle}
+                  onChange={(event) => setNewSceneTitle(event.target.value)}
+                  placeholder="Scene 01"
+                />
+              </label>
+              <label className="project-modal-name scene-act-picker">
+                ADD TO ACT
+                <select
+                  required
+                  value={newSceneActId}
+                  onChange={(event) => {
+                    const previousAct = actRecords.find((act) => act.id === newSceneActId)
+                    const nextAct = actRecords.find((act) => act.id === event.target.value)
+                    setNewSceneActId(event.target.value)
+                    if (previousAct && nextAct && newSceneTitle === nextSceneTitle(previousAct)) {
+                      setNewSceneTitle(nextSceneTitle(nextAct))
+                    }
+                  }}
+                >
+                  {actRecords.map((act) => <option value={act.id} key={act.id}>{act.title}</option>)}
+                </select>
+              </label>
+              {createSceneError && <p className="project-modal-error" role="alert">{createSceneError}</p>}
+              <div className="project-modal-actions">
+                <button
+                  className="button button-outline"
+                  type="button"
+                  disabled={isCreatingScene}
+                  onClick={() => setShowCreateScene(false)}
+                >
+                  Cancel
+                </button>
+                <button className="button button-primary" type="submit" disabled={!newSceneTitle.trim() || !newSceneActId || isCreatingScene}>
+                  {isCreatingScene ? 'Creating…' : 'Create scene'}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+      {showCharacterBoard && script && (
+        <CharacterBoardModal
+          script={script}
+          episodeId={isDramaEpisodeView ? route.episodeId : undefined}
+          scene={scenes.find((scene) => scene.id === characterBoardSceneId)}
+          characters={characters}
+          isLoading={isLoadingCharacters}
+          loadError={charactersLoadError}
+          onCharactersChange={setCharacters}
+          onClose={() => setShowCharacterBoard(false)}
+          onSceneCharactersChange={updateSceneCharacterIds}
+        />
+      )}
+      {dialogueEditor && dialogueEditorScene && script && (
+        <DialogueCueModal
+          scene={dialogueEditorScene}
+          scriptId={script.id}
+          episodeId={isDramaEpisodeView ? route.episodeId : undefined}
+          cue={dialogueEditorCue}
+          characters={characters}
+          onClose={() => setDialogueEditor(null)}
+          onCharacterCreated={(created) => setCharacters((current) => current.some((character) => character.id === created.id)
+            ? current.map((character) => character.id === created.id ? created : character)
+            : [...current, created])}
+          onSave={saveDialogueCue}
+          onAudioUploaded={updateDialogueCue}
+        />
+      )}
+      {argumentOverlapEditor && argumentOverlapEditorScene && argumentOverlapEditorCues.length > 1 && (
+        <ArgumentOverlapModal
+          scene={argumentOverlapEditorScene}
+          cues={argumentOverlapEditorCues}
+          existingGroupId={argumentOverlapEditor.groupId}
+          onClose={() => setArgumentOverlapEditor(null)}
+          onSave={saveArgumentOverlap}
+        />
       )}
     </div>
   )

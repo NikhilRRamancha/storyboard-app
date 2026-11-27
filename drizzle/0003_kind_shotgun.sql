@@ -1,0 +1,1 @@
+ALTER TABLE "scripts" ADD COLUMN "project_type" varchar(20) DEFAULT 'movie' NOT NULL;

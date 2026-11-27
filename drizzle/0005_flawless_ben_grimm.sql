@@ -1,0 +1,1 @@
+ALTER TABLE "episodes" ADD COLUMN "subtitle" varchar(200) DEFAULT '' NOT NULL;

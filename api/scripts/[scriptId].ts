@@ -11,6 +11,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const userId = await requireUserId(req, res)
   if (!userId) return
   const scriptId = getStringParam(req, 'scriptId')
+  const episodeId = getStringParam(req, 'episodeId')
   if (!scriptId) return res.status(400).json({ error: 'A script ID is required.' })
 
   try {
@@ -18,7 +19,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (!ownedScript) return res.status(404).json({ error: 'Script not found.' })
 
     if (req.method === 'GET') {
-      const fullScript = await getFullScript(userId, scriptId)
+      const fullScript = await getFullScript(userId, scriptId, episodeId ?? undefined)
+      if (!fullScript) return res.status(404).json({ error: 'Episode not found.' })
       return res.status(200).json(fullScript)
     }
 

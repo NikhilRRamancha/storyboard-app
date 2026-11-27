@@ -24,13 +24,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (req.method === 'POST') {
       const input = createScriptSchema.parse(req.body)
+      const runtimeSeconds = {
+        movie: 120 * 60,
+        reel: 2 * 60,
+        drama: 60 * 60,
+      }[input.projectType]
       const [created] = await db
         .insert(scripts)
         .values({
           ownerUserId: userId,
           title: input.title,
           logline: input.logline ?? '',
-          runtimeSeconds: input.runtimeSeconds ?? 7200,
+          projectType: input.projectType,
+          runtimeSeconds: input.runtimeSeconds ?? runtimeSeconds,
         })
         .returning()
       return res.status(201).json(created)

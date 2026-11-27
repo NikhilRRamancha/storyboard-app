@@ -1,0 +1,1 @@
+ALTER TABLE "characters" ADD COLUMN "aliases" text[] DEFAULT '{}' NOT NULL;

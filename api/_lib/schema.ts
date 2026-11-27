@@ -5,6 +5,7 @@ import {
   index,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uuid,
@@ -68,6 +69,7 @@ export const scripts = pgTable('scripts', {
   ownerUserId: text('owner_user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   title: varchar('title', { length: 200 }).notNull(),
   logline: text('logline').notNull().default(''),
+  projectType: varchar('project_type', { length: 20 }).notNull().default('movie'),
   runtimeSeconds: integer('runtime_seconds').notNull().default(7200),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -75,9 +77,22 @@ export const scripts = pgTable('scripts', {
   index('scripts_owner_updated_idx').on(table.ownerUserId, table.updatedAt),
 ])
 
+export const episodes = pgTable('episodes', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  scriptId: uuid('script_id').notNull().references(() => scripts.id, { onDelete: 'cascade' }),
+  title: varchar('title', { length: 120 }).notNull(),
+  subtitle: varchar('subtitle', { length: 200 }).notNull().default(''),
+  position: integer('position').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('episodes_script_position_idx').on(table.scriptId, table.position),
+])
+
 export const acts = pgTable('acts', {
   id: uuid('id').defaultRandom().primaryKey(),
   scriptId: uuid('script_id').notNull().references(() => scripts.id, { onDelete: 'cascade' }),
+  episodeId: uuid('episode_id').references(() => episodes.id, { onDelete: 'cascade' }),
   title: varchar('title', { length: 120 }).notNull(),
   position: integer('position').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -106,15 +121,49 @@ export const scenes = pgTable('scenes', {
   index('scenes_act_position_idx').on(table.actId, table.position),
 ])
 
+export const characters = pgTable('characters', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  scriptId: uuid('script_id').notNull().references(() => scripts.id, { onDelete: 'cascade' }),
+  episodeId: uuid('episode_id').references(() => episodes.id, { onDelete: 'cascade' }),
+  position: integer('position').notNull(),
+  name: varchar('name', { length: 120 }).notNull(),
+  category: varchar('category', { length: 20 }).notNull().default('supporting'),
+  aliases: text('aliases').array().notNull().default([]),
+  gender: varchar('gender', { length: 120 }).notNull().default(''),
+  age: varchar('age', { length: 120 }).notNull().default(''),
+  description: text('description').notNull().default(''),
+  height: varchar('height', { length: 120 }).notNull().default(''),
+  build: varchar('build', { length: 120 }).notNull().default(''),
+  mannerisms: text('mannerisms').notNull().default(''),
+  photoKey: text('photo_key').notNull().default(''),
+  voiceKey: text('voice_key').notNull().default(''),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('characters_script_scope_position_idx').on(table.scriptId, table.episodeId, table.position),
+])
+
+export const sceneCharacters = pgTable('scene_characters', {
+  sceneId: uuid('scene_id').notNull().references(() => scenes.id, { onDelete: 'cascade' }),
+  characterId: uuid('character_id').notNull().references(() => characters.id, { onDelete: 'cascade' }),
+}, (table) => [
+  primaryKey({ columns: [table.sceneId, table.characterId] }),
+  index('scene_characters_character_idx').on(table.characterId),
+])
+
 export const dialogueCues = pgTable('dialogue_cues', {
   id: uuid('id').defaultRandom().primaryKey(),
   sceneId: uuid('scene_id').notNull().references(() => scenes.id, { onDelete: 'cascade' }),
+  characterId: uuid('character_id').references(() => characters.id, { onDelete: 'set null' }),
   position: integer('position').notNull(),
   timecode: varchar('timecode', { length: 16 }).notNull(),
   seconds: integer('seconds').notNull(),
   speaker: varchar('speaker', { length: 120 }).notNull(),
   line: text('line').notNull(),
   delivery: text('delivery').notNull().default(''),
+  audioKey: text('audio_key').notNull().default(''),
+  overlapGroupId: uuid('overlap_group_id'),
+  overlapStart: integer('overlap_start'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
@@ -138,16 +187,37 @@ export const accountsRelations = relations(accounts, ({ one }) => ({
 export const scriptsRelations = relations(scripts, ({ one, many }) => ({
   owner: one(users, { fields: [scripts.ownerUserId], references: [users.id] }),
   acts: many(acts),
+  episodes: many(episodes),
+  characters: many(characters),
+}))
+
+export const episodesRelations = relations(episodes, ({ one, many }) => ({
+  script: one(scripts, { fields: [episodes.scriptId], references: [scripts.id] }),
+  acts: many(acts),
+  characters: many(characters),
 }))
 
 export const actsRelations = relations(acts, ({ one, many }) => ({
   script: one(scripts, { fields: [acts.scriptId], references: [scripts.id] }),
+  episode: one(episodes, { fields: [acts.episodeId], references: [episodes.id] }),
   scenes: many(scenes),
 }))
 
 export const scenesRelations = relations(scenes, ({ one, many }) => ({
   act: one(acts, { fields: [scenes.actId], references: [acts.id] }),
+  characters: many(sceneCharacters),
   dialogueCues: many(dialogueCues),
+}))
+
+export const charactersRelations = relations(characters, ({ one, many }) => ({
+  script: one(scripts, { fields: [characters.scriptId], references: [scripts.id] }),
+  episode: one(episodes, { fields: [characters.episodeId], references: [episodes.id] }),
+  scenes: many(sceneCharacters),
+}))
+
+export const sceneCharactersRelations = relations(sceneCharacters, ({ one }) => ({
+  scene: one(scenes, { fields: [sceneCharacters.sceneId], references: [scenes.id] }),
+  character: one(characters, { fields: [sceneCharacters.characterId], references: [characters.id] }),
 }))
 
 export const dialogueCuesRelations = relations(dialogueCues, ({ one }) => ({
@@ -160,6 +230,7 @@ export const schema = {
   accounts,
   verifications,
   scripts,
+  episodes,
   acts,
   scenes,
   dialogueCues,
@@ -167,7 +238,12 @@ export const schema = {
   sessionsRelations,
   accountsRelations,
   scriptsRelations,
+  episodesRelations,
   actsRelations,
   scenesRelations,
+  characters,
+  sceneCharacters,
+  charactersRelations,
+  sceneCharactersRelations,
   dialogueCuesRelations,
 }
