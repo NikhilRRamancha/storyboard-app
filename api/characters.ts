@@ -29,12 +29,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         }
       }
 
-      const scope = episodeId
-        ? or(isNull(characters.episodeId), eq(characters.episodeId, episodeId))
-        : isNull(characters.episodeId)
+      const whereClause = episodeId
+        ? and(eq(characters.scriptId, scriptId), or(isNull(characters.episodeId), eq(characters.episodeId, episodeId)))
+        : eq(characters.scriptId, scriptId)
       const result = await db.select().from(characters)
-        .where(and(eq(characters.scriptId, scriptId), scope))
-        .orderBy(asc(characters.episodeId), asc(characters.position))
+        .where(whereClause)
+        .orderBy(sql`${characters.episodeId} is not null`, asc(characters.episodeId), asc(characters.position))
       return res.status(200).json(await Promise.all(result.map(toCharacterRecord)))
     }
 

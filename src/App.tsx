@@ -30,14 +30,20 @@ const EMPTY_ACTS: ActRecord[] = []
 type ProjectRoute = {
   projectId: string
   episodeId: string
-  page: 'storyboard' | 'characters'
+  page: 'storyboard' | 'characters' | 'profile' | 'settings'
 }
 
 function parseProjectRoute(pathname: string): ProjectRoute {
-  const [projectId = '', secondSegment = '', thirdSegment = ''] = pathname.split('/').filter(Boolean)
+  const [firstSegment = '', secondSegment = '', thirdSegment = ''] = pathname.split('/').filter(Boolean)
+  if (firstSegment === 'profile' && !secondSegment) {
+    return { projectId: '', episodeId: '', page: 'profile' }
+  }
+  if (firstSegment === 'settings' && !secondSegment) {
+    return { projectId: '', episodeId: '', page: 'settings' }
+  }
   const page = secondSegment === 'characters' || thirdSegment === 'characters' ? 'characters' : 'storyboard'
   const episodeId = secondSegment && secondSegment !== 'characters' ? secondSegment : ''
-  return { projectId, episodeId, page }
+  return { projectId: firstSegment, episodeId, page }
 }
 
 function projectPath(projectId: string, episodeId?: string) {
@@ -559,6 +565,8 @@ function App({ user }: { user: { name: string; email: string } }) {
   const [showCreateScene, setShowCreateScene] = useState(false)
   const [showCharacterBoard, setShowCharacterBoard] = useState(false)
   const [characterBoardSceneId, setCharacterBoardSceneId] = useState('')
+  const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false)
+  const profileMenuRef = useRef<HTMLDivElement>(null)
   const [dialogueEditor, setDialogueEditor] = useState<{ sceneId: string; cueId?: string } | null>(null)
   const [argumentOverlapEditor, setArgumentOverlapEditor] = useState<{
     sceneId: string
@@ -593,7 +601,10 @@ function App({ user }: { user: { name: string; email: string } }) {
   const selectedScriptId = route.projectId
   const routeProjectType = scripts.find((item) => item.id === route.projectId)?.projectType
   const isDramaRoute = (script?.projectType ?? routeProjectType) === 'drama'
-  const showProjects = !route.projectId || (isDramaRoute && !route.episodeId && route.page !== 'characters')
+  const isDramaBoard = Boolean(route.projectId && isDramaRoute && !route.episodeId)
+  const isCharacterBoardOpen = showCharacterBoard || (isDramaBoard && route.page === 'characters')
+  const isStandalonePage = route.page === 'profile' || route.page === 'settings'
+  const showProjects = (!route.projectId && !isStandalonePage) || (isDramaRoute && !route.episodeId)
 
   const request = useCallback(async <T,>(path: string, init?: RequestInit) => {
     return apiRequest<T>(path, init)
@@ -606,6 +617,7 @@ function App({ user }: { user: { name: string; email: string } }) {
     routeRef.current = nextRoute
     setRoute(nextRoute)
     setView(nextRoute.page === 'characters' ? 'characters' : 'grid')
+    setIsProfileMenuOpen(false)
     if (currentRoute.projectId === nextRoute.projectId && currentRoute.episodeId === nextRoute.episodeId) return
     setScript(null)
     setCharacters([])
@@ -633,6 +645,7 @@ function App({ user }: { user: { name: string; email: string } }) {
       routeRef.current = nextRoute
       setRoute(nextRoute)
       setView(nextRoute.page === 'characters' ? 'characters' : 'grid')
+      setIsProfileMenuOpen(false)
       if (currentRoute.projectId === nextRoute.projectId && currentRoute.episodeId === nextRoute.episodeId) return
       setScript(null)
       setCharacters([])
@@ -724,17 +737,41 @@ function App({ user }: { user: { name: string; email: string } }) {
   }, [request, route.episodeId, selectedScriptId])
 
   useEffect(() => {
-    if (!showCreateProject && !showCreateEpisode && !showCreateScene && !showCharacterBoard) return
+    if (!showCreateProject && !showCreateEpisode && !showCreateScene && !isCharacterBoardOpen) return
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       if (showCreateProject && !isCreatingProject) setShowCreateProject(false)
       if (showCreateEpisode && !isCreatingEpisode) setShowCreateEpisode(false)
       if (showCreateScene && !isCreatingScene) setShowCreateScene(false)
-      if (showCharacterBoard) setShowCharacterBoard(false)
+      if (isCharacterBoardOpen) {
+        setShowCharacterBoard(false)
+        setCharacterBoardSceneId('')
+        if (isDramaBoard && route.page === 'characters') {
+          navigateTo(projectPath(route.projectId))
+        }
+      }
     }
     window.addEventListener('keydown', closeOnEscape)
     return () => window.removeEventListener('keydown', closeOnEscape)
-  }, [isCreatingEpisode, isCreatingProject, isCreatingScene, showCharacterBoard, showCreateEpisode, showCreateProject, showCreateScene])
+  }, [isCharacterBoardOpen, isCreatingEpisode, isCreatingProject, isCreatingScene, isDramaBoard, route.page, route.projectId, showCreateEpisode, showCreateProject, showCreateScene])
+
+  useEffect(() => {
+    if (!isProfileMenuOpen) return
+    const closeOnOutsideClick = (event: MouseEvent) => {
+      if (profileMenuRef.current && event.target instanceof Node && !profileMenuRef.current.contains(event.target)) {
+        setIsProfileMenuOpen(false)
+      }
+    }
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsProfileMenuOpen(false)
+    }
+    window.addEventListener('mousedown', closeOnOutsideClick)
+    window.addEventListener('keydown', closeOnEscape)
+    return () => {
+      window.removeEventListener('mousedown', closeOnOutsideClick)
+      window.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [isProfileMenuOpen])
 
   const actRecords = script?.acts ?? EMPTY_ACTS
   const scenes = useMemo(
@@ -898,6 +935,14 @@ function App({ user }: { user: { name: string; email: string } }) {
   const openCharacterBoard = (sceneId = '') => {
     setCharacterBoardSceneId(sceneId)
     setShowCharacterBoard(true)
+  }
+
+  const closeCharacterBoard = () => {
+    setShowCharacterBoard(false)
+    setCharacterBoardSceneId('')
+    if (isDramaBoard && route.page === 'characters') {
+      navigateTo(projectPath(route.projectId))
+    }
   }
 
   const openCharacterPage = () => {
@@ -1067,6 +1112,7 @@ function App({ user }: { user: { name: string; email: string } }) {
         ...current,
         episodes: current.episodes.filter((item) => item.id !== episode.id),
       }))
+      setCharacters((current) => current.filter((character) => character.episodeId !== episode.id))
       setLoadError('')
       setSaveMessage('Episode deleted')
     } catch (error) {
@@ -1307,7 +1353,7 @@ function App({ user }: { user: { name: string; email: string } }) {
   }))
 
   return (
-    <div className={`app-shell ${showProjects ? 'app-shell-projects' : ''}`}>
+    <div className={`app-shell ${showProjects || isStandalonePage ? 'app-shell-projects' : ''}`}>
       <aside className="sidebar">
         <div className="brand-lockup">
           <div className="brand-mark"><Icon name="film" size={20} /></div>
@@ -1402,7 +1448,13 @@ function App({ user }: { user: { name: string; email: string } }) {
       <main className="workspace">
         <header className="topbar">
           <div className="breadcrumb">
-            {!route.projectId
+            {route.page === 'profile' || route.page === 'settings'
+              ? <>
+                  <button className="breadcrumb-link" type="button" onClick={openProjects}>Projects</button>
+                  <span className="breadcrumb-slash">/</span>
+                  <strong>{route.page === 'profile' ? 'Profile' : 'Settings'}</strong>
+                </>
+              : !route.projectId
               ? <strong>Projects</strong>
               : showProjects
                 ? <>
@@ -1423,20 +1475,69 @@ function App({ user }: { user: { name: string; email: string } }) {
                 </>}
           </div>
           <div className="topbar-actions">
-            {!showProjects && <button
+            {!showProjects && !isStandalonePage && <button
                 className="button button-outline"
                 disabled={!script}
                 onClick={() => downloadText(`${script?.title ?? 'script'}-scene-sheet.md`, createSceneSheet(scenes, script?.title ?? 'Script', script?.logline ?? ''))}
               >
                 <Icon name="download" size={16} /> One-page script
               </button>}
-            <button className="avatar" aria-label={`Sign out ${user.name}`} title={`${user.name} · ${user.email}`} onClick={() => void signOut()}>
-              {user.name[0] ?? 'U'}
-            </button>
+            <div className="profile-menu" ref={profileMenuRef}>
+              <button
+                type="button"
+                className="avatar"
+                aria-label={`Account menu for ${user.name}`}
+                aria-haspopup="menu"
+                aria-expanded={isProfileMenuOpen}
+                title={`${user.name} · ${user.email}`}
+                onClick={() => setIsProfileMenuOpen((current) => !current)}
+              >
+                {user.name[0] ?? 'U'}
+              </button>
+              {isProfileMenuOpen && (
+                <div className="profile-menu-dropdown" role="menu" aria-label="Account menu">
+                  <div className="profile-menu-user">
+                    <strong>{user.name}</strong>
+                    <span>{user.email}</span>
+                  </div>
+                  <div className="profile-menu-divider" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={`profile-menu-item${route.page === 'profile' ? ' profile-menu-item-active' : ''}`}
+                    onClick={() => navigateTo('/profile')}
+                  >
+                    Profile
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={`profile-menu-item${route.page === 'settings' ? ' profile-menu-item-active' : ''}`}
+                    onClick={() => navigateTo('/settings')}
+                  >
+                    Settings
+                  </button>
+                  <div className="profile-menu-divider" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="profile-menu-item profile-menu-item-danger"
+                    onClick={() => {
+                      setIsProfileMenuOpen(false)
+                      void signOut()
+                    }}
+                  >
+                    Logout
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
-        {showProjects ? (
+        {isStandalonePage ? (
+          <div className="workspace-scroll" />
+        ) : showProjects ? (
           <div className="workspace-scroll projects-scroll">
             {route.projectId && isDramaRoute && !route.episodeId ? (
               !script || script.projectType !== 'drama'
@@ -1450,8 +1551,8 @@ function App({ user }: { user: { name: string; email: string } }) {
                     <p className="page-subtitle">Choose an episode storyboard or add a new {formatTime(script.runtimeSeconds)} episode.</p>
                   </div>
                   <div className="page-heading-actions">
-                    <button className="button button-outline" onClick={openCharacterPage}>
-                      <Icon name="users" size={16} /> Character board
+                    <button className="button button-outline" onClick={() => openCharacterBoard()}>
+                      <Icon name="users" size={16} /> Character board{characters.length > 0 ? ` (${characters.length})` : ''}
                     </button>
                     <button className="button button-primary" onClick={openCreateEpisode}>
                       <Icon name="plus" size={17} /> Add episode
@@ -1768,7 +1869,7 @@ function App({ user }: { user: { name: string; email: string } }) {
         )}
       </main>
 
-      {!showProjects && view !== 'characters' && selectedScene && (
+      {!showProjects && !isStandalonePage && view !== 'characters' && selectedScene && (
         <aside className="inspector">
           <div className="inspector-header">
             <div>
@@ -1917,7 +2018,7 @@ function App({ user }: { user: { name: string; email: string } }) {
           </div>
         </aside>
       )}
-      {(showProjects || !selectedScene) && (hasPendingChanges || isSaving) && (
+      {(showProjects || !selectedScene) && !isStandalonePage && (hasPendingChanges || isSaving) && (
         <div className="save-overlay save-overlay-floating" role="status">
           <span>{isSaving ? 'Saving your changes…' : 'You have unsaved changes'}</span>
           <button
@@ -2154,8 +2255,10 @@ function App({ user }: { user: { name: string; email: string } }) {
           </section>
         </div>
       )}
-      {showCharacterBoard && script && (
+      {isCharacterBoardOpen && script && (
         <CharacterBoardModal
+          key={`${script.id}:${route.episodeId || 'board'}`}
+          variant={isDramaBoard ? 'drawer' : 'modal'}
           script={script}
           episodeId={isDramaEpisodeView ? route.episodeId : undefined}
           scene={scenes.find((scene) => scene.id === characterBoardSceneId)}
@@ -2163,7 +2266,7 @@ function App({ user }: { user: { name: string; email: string } }) {
           isLoading={isLoadingCharacters}
           loadError={charactersLoadError}
           onCharactersChange={setCharacters}
-          onClose={() => setShowCharacterBoard(false)}
+          onClose={closeCharacterBoard}
           onSceneCharactersChange={updateSceneCharacterIds}
         />
       )}

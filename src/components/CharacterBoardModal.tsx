@@ -1,12 +1,80 @@
 import { useRef, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from 'react'
 import { apiRequest } from '../lib/api'
-import type { CharacterCategory, CharacterRecord, SceneRecord, ScriptRecord } from '../types/script'
+import type { CharacterCategory, CharacterRecord, EpisodeRecord, SceneRecord, ScriptRecord } from '../types/script'
 
 const characterCategories: { value: CharacterCategory; title: string }[] = [
   { value: 'main', title: 'Main characters' },
   { value: 'supporting', title: 'Supporting characters' },
   { value: 'background', title: 'Background characters' },
 ]
+
+function formatEpisodeLabel(episode: EpisodeRecord) {
+  return episode.subtitle ? `${episode.title} — ${episode.subtitle}` : episode.title
+}
+
+function getCharacterScopeLabel(script: ScriptRecord, character: CharacterRecord) {
+  if (script.projectType !== 'drama') return 'Project character'
+  if (!character.episodeId) return 'Linked to drama · All episodes'
+  const episode = script.episodes.find((item) => item.id === character.episodeId)
+  return episode ? formatEpisodeLabel(episode) : 'Episode character'
+}
+
+function buildCharacterGroups(
+  script: ScriptRecord,
+  characters: CharacterRecord[],
+  episodeId?: string,
+): { title: string; characters: CharacterRecord[]; emptyText: string }[] {
+  if (script.projectType === 'drama' && episodeId) {
+    return [
+      {
+        title: 'SHARED ACROSS EPISODES',
+        characters: characters.filter((character) => character.episodeId === null),
+        emptyText: 'No drama-wide characters yet.',
+      },
+      {
+        title: 'THIS EPISODE',
+        characters: characters.filter((character) => character.episodeId === episodeId),
+        emptyText: 'No characters linked only to this episode yet.',
+      },
+    ]
+  }
+
+  if (script.projectType === 'drama') {
+    const orderedEpisodes = [...script.episodes].sort((left, right) => left.position - right.position)
+    const episodeIds = new Set(orderedEpisodes.map((episode) => episode.id))
+    const groups = [
+      {
+        title: 'LINKED TO DRAMA · ALL EPISODES',
+        characters: characters.filter((character) => character.episodeId === null),
+        emptyText: 'No drama-wide characters yet.',
+      },
+      ...orderedEpisodes.map((episode) => ({
+        title: `${episode.title.toUpperCase()}${episode.subtitle ? ` · ${episode.subtitle.toUpperCase()}` : ''}`,
+        characters: characters.filter((character) => character.episodeId === episode.id),
+        emptyText: `No characters linked only to ${episode.title}.`,
+      })),
+    ]
+    const otherEpisodeCharacters = characters.filter(
+      (character) => character.episodeId !== null && !episodeIds.has(character.episodeId),
+    )
+    if (otherEpisodeCharacters.length > 0) {
+      groups.push({
+        title: 'OTHER EPISODES',
+        characters: otherEpisodeCharacters,
+        emptyText: 'No characters linked to other episodes.',
+      })
+    }
+    return groups
+  }
+
+  return [
+    {
+      title: 'CHARACTERS',
+      characters,
+      emptyText: 'No characters yet.',
+    },
+  ]
+}
 
 function CharacterCategorySelect({
   character,
@@ -54,16 +122,91 @@ function CharacterCategorySelect({
   )
 }
 
+function CharacterScopeSelect({
+  script,
+  episodeId,
+  character,
+  onUpdated,
+}: {
+  script: ScriptRecord
+  episodeId?: string
+  character: CharacterRecord
+  onUpdated: (character: CharacterRecord) => void
+}) {
+  const [isSaving, setIsSaving] = useState(false)
+  const [error, setError] = useState('')
+  const orderedEpisodes = [...script.episodes].sort((left, right) => left.position - right.position)
+  const currentEpisode = episodeId ? orderedEpisodes.find((item) => item.id === episodeId) : undefined
+  const scopeOptions = episodeId
+    ? [
+        { value: '', label: 'Linked to drama (all episodes)' },
+        { value: episodeId, label: currentEpisode ? `This episode (${formatEpisodeLabel(currentEpisode)})` : 'This episode' },
+      ]
+    : [
+        { value: '', label: 'Linked to drama (all episodes)' },
+        ...orderedEpisodes.map((episode) => ({ value: episode.id, label: formatEpisodeLabel(episode) })),
+      ]
+
+  const updateScope = async (nextEpisodeId: string) => {
+    const normalizedNext = nextEpisodeId || null
+    if (normalizedNext === character.episodeId || isSaving) return
+    setIsSaving(true)
+    setError('')
+    try {
+      const updated = await apiRequest<CharacterRecord>(`/api/characters/${character.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ episodeId: normalizedNext }),
+      })
+      onUpdated(updated)
+    } catch (updateError) {
+      setError(updateError instanceof Error ? updateError.message : 'Character link could not be updated.')
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  return (
+    <label className="character-category-control">
+      <span>LINK TO</span>
+      <select
+        aria-label={`Scope for ${character.name}`}
+        value={character.episodeId ?? ''}
+        disabled={isSaving}
+        onChange={(event) => void updateScope(event.target.value)}
+      >
+        {scopeOptions.map((option) => (
+          <option value={option.value} key={option.value || 'drama'}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+      {error && <small role="alert">{error}</small>}
+    </label>
+  )
+}
+
 function CharacterCategorySections({
   characters,
+  emptyText,
+  compactEmpty = false,
   renderCharacter,
 }: {
   characters: CharacterRecord[]
+  emptyText: string
+  compactEmpty?: boolean
   renderCharacter: (character: CharacterRecord) => ReactNode
 }) {
+  if (compactEmpty && characters.length === 0) {
+    return <p className="character-empty">{emptyText}</p>
+  }
+
+  const sections = compactEmpty
+    ? characterCategories.filter((category) => characters.some((character) => character.category === category.value))
+    : characterCategories
+
   return (
     <div className="character-category-sections">
-      {characterCategories.map((category) => {
+      {sections.map((category) => {
         const categoryCharacters = characters.filter((character) => character.category === category.value)
         return (
           <section className="character-category-section" key={category.value}>
@@ -79,6 +222,7 @@ function CharacterCategorySections({
 }
 
 type CharacterBoardModalProps = {
+  variant?: 'modal' | 'drawer'
   script: ScriptRecord
   episodeId?: string
   scene?: SceneRecord
@@ -110,14 +254,8 @@ export function CharacterListPage({
   onCharacterUpdated,
 }: CharacterListPageProps) {
   const isDramaEpisode = script.projectType === 'drama' && Boolean(episodeId)
-  const parentCharacters = characters.filter((character) => character.episodeId === null)
-  const episodeCharacters = characters.filter((character) => character.episodeId === episodeId && character.episodeId !== null)
-  const groups = isDramaEpisode
-    ? [
-        { title: 'SHARED ACROSS EPISODES', characters: parentCharacters },
-        { title: 'THIS EPISODE', characters: episodeCharacters },
-      ]
-    : [{ title: script.projectType === 'drama' ? 'DRAMA-WIDE CHARACTERS' : 'CHARACTERS', characters }]
+  const isDramaBoard = script.projectType === 'drama' && !episodeId
+  const groups = buildCharacterGroups(script, characters, episodeId)
 
   const renderCharacter = (character: CharacterRecord) => (
     <article className="character-card" key={character.id}>
@@ -129,10 +267,18 @@ export function CharacterListPage({
         </div>
         <div className="character-card-title">
           <strong>{character.name}</strong>
-          <span>{character.episodeId ? 'Episode character' : script.projectType === 'drama' ? 'Shared character' : 'Project character'}</span>
+          <span>{getCharacterScopeLabel(script, character)}</span>
         </div>
       </div>
       <CharacterCategorySelect character={character} onUpdated={onCharacterUpdated} />
+      {script.projectType === 'drama' && (
+        <CharacterScopeSelect
+          script={script}
+          episodeId={episodeId}
+          character={character}
+          onUpdated={onCharacterUpdated}
+        />
+      )}
       {character.aliases.length > 0 && (
         <div className="character-aliases">
           <span>ALSO CALLED</span>
@@ -166,7 +312,7 @@ export function CharacterListPage({
           <h2 id="character-page-title">{isDramaEpisode ? 'Episode characters' : script.projectType === 'drama' ? 'Drama characters' : 'Characters'}</h2>
           <p>{isDramaEpisode
             ? 'Shared drama characters and characters created for this episode.'
-            : script.projectType === 'drama' ? 'Characters shared across the episodes.' : `Characters in ${script.title}.`}</p>
+            : script.projectType === 'drama' ? 'Characters linked to the drama or individual episodes.' : `Characters in ${script.title}.`}</p>
         </div>
       </header>
       {loadError && <p className="project-modal-error" role="alert">{loadError}</p>}
@@ -179,8 +325,16 @@ export function CharacterListPage({
         <div className="character-groups">
           {groups.map((group) => (
             <section className="character-group" key={group.title}>
-              <h3>{group.title}</h3>
-              <CharacterCategorySections characters={group.characters} renderCharacter={renderCharacter} />
+              <div className="character-group-heading">
+                <h3>{group.title}</h3>
+                <span>{group.characters.length}</span>
+              </div>
+              <CharacterCategorySections
+                characters={group.characters}
+                emptyText={group.emptyText}
+                compactEmpty={isDramaBoard}
+                renderCharacter={renderCharacter}
+              />
             </section>
           ))}
         </div>
@@ -190,6 +344,7 @@ export function CharacterListPage({
 }
 
 export function CharacterBoardModal({
+  variant = 'modal',
   script,
   episodeId,
   scene,
@@ -203,6 +358,8 @@ export function CharacterBoardModal({
   const [selectedCharacterIds, setSelectedCharacterIds] = useState<string[]>(scene?.characterIds ?? [])
   const [name, setName] = useState('')
   const [category, setCategory] = useState<CharacterCategory>('supporting')
+  const [targetEpisodeId, setTargetEpisodeId] = useState(episodeId ?? '')
+  const [isCreateFormOpen, setIsCreateFormOpen] = useState(true)
   const [aliases, setAliases] = useState<string[]>([])
   const [aliasDraft, setAliasDraft] = useState('')
   const [description, setDescription] = useState('')
@@ -262,7 +419,7 @@ export function CharacterBoardModal({
         method: 'POST',
         body: JSON.stringify({
           scriptId: script.id,
-          ...(episodeId ? { episodeId } : {}),
+          ...(targetEpisodeId ? { episodeId: targetEpisodeId } : {}),
           name: name.trim(),
           category,
           aliases: submittedAliases,
@@ -277,6 +434,7 @@ export function CharacterBoardModal({
       onCharactersChange((current) => [...current, created])
       setName('')
       setCategory('supporting')
+      setTargetEpisodeId(episodeId ?? '')
       setAliases([])
       setAliasDraft('')
       setDescription('')
@@ -361,16 +519,28 @@ export function CharacterBoardModal({
     }
   }
 
-  const isDramaEpisode = script.projectType === 'drama' && Boolean(episodeId)
-  const title = isDramaEpisode ? 'Episode characters' : script.projectType === 'drama' ? 'Drama characters' : 'Character board'
-  const parentCharacters = characters.filter((character) => character.episodeId === null)
-  const episodeCharacters = characters.filter((character) => character.episodeId === episodeId && character.episodeId !== null)
-  const groups = isDramaEpisode
+  const isDrama = script.projectType === 'drama'
+  const isDramaEpisode = isDrama && Boolean(episodeId)
+  const isDramaBoard = isDrama && !episodeId
+  const orderedEpisodes = [...script.episodes].sort((left, right) => left.position - right.position)
+  const currentEpisode = episodeId ? orderedEpisodes.find((item) => item.id === episodeId) : undefined
+  const selectedScopeEpisode = targetEpisodeId
+    ? orderedEpisodes.find((item) => item.id === targetEpisodeId)
+    : undefined
+  const scopeSelectOptions = isDramaEpisode
     ? [
-        { title: 'SHARED ACROSS EPISODES', characters: parentCharacters },
-        { title: 'THIS EPISODE', characters: episodeCharacters },
+        {
+          value: episodeId ?? '',
+          label: currentEpisode ? `This episode (${formatEpisodeLabel(currentEpisode)})` : 'This episode',
+        },
+        { value: '', label: 'Linked to drama (all episodes)' },
       ]
-    : [{ title: script.projectType === 'drama' ? 'DRAMA-WIDE CHARACTERS' : 'CHARACTERS', characters }]
+    : [
+        { value: '', label: 'Linked to drama (all episodes)' },
+        ...orderedEpisodes.map((episode) => ({ value: episode.id, label: formatEpisodeLabel(episode) })),
+      ]
+  const title = isDramaEpisode ? 'Episode characters' : isDrama ? 'Drama characters' : 'Character board'
+  const groups = buildCharacterGroups(script, characters, episodeId)
 
   const renderCharacter = (character: CharacterRecord) => (
     <article className="character-card" key={character.id}>
@@ -382,7 +552,7 @@ export function CharacterBoardModal({
         </div>
         <div className="character-card-title">
           <strong>{character.name}</strong>
-          <span>{character.episodeId ? 'Episode character' : script.projectType === 'drama' ? 'Shared character' : 'Project character'}</span>
+          <span>{getCharacterScopeLabel(script, character)}</span>
         </div>
         {scene && (
           <label className="character-select-toggle" title={`Include ${character.name} in this scene`}>
@@ -400,6 +570,14 @@ export function CharacterBoardModal({
         character={character}
         onUpdated={(updated) => onCharactersChange((current) => current.map((item) => item.id === updated.id ? updated : item))}
       />
+      {isDrama && (
+        <CharacterScopeSelect
+          script={script}
+          episodeId={episodeId}
+          character={character}
+          onUpdated={(updated) => onCharactersChange((current) => current.map((item) => item.id === updated.id ? updated : item))}
+        />
+      )}
       {(character.gender || character.age || character.description || character.height || character.build || character.mannerisms) && (
         <dl className="character-details">
           {character.gender && <div><dt>GENDER</dt><dd>{character.gender}</dd></div>}
@@ -452,136 +630,184 @@ export function CharacterBoardModal({
   )
 
   return (
-    <div className="project-modal-backdrop character-modal-backdrop" onMouseDown={(event) => {
-      if (event.target === event.currentTarget && !isCreating && !isSavingSelection) onClose()
-    }}>
+    <div
+      className={`project-modal-backdrop character-modal-backdrop${variant === 'drawer' ? ' character-drawer-backdrop' : ''}`}
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !isCreating && !isSavingSelection) onClose()
+      }}
+    >
       <section
-        className="project-modal character-modal"
+        className={`project-modal character-modal${variant === 'drawer' ? ' character-drawer' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby="character-board-title"
       >
         <div className="project-modal-heading">
           <div>
-            <span className="project-modal-kicker">{script.projectType === 'drama' ? 'DRAMA BOARD' : script.projectType.toUpperCase()}</span>
+            <span className="project-modal-kicker">{isDrama ? 'DRAMA BOARD' : script.projectType.toUpperCase()}</span>
             <h2 id="character-board-title">{title}</h2>
-            {scene && <p className="character-modal-subtitle">Choose who appears in {scene.title}.</p>}
+            {scene ? (
+              <p className="character-modal-subtitle">Choose who appears in {scene.title}.</p>
+            ) : isDramaBoard ? (
+              <p className="character-modal-subtitle">
+                Characters linked to the drama across all episodes, plus episode-specific characters.
+              </p>
+            ) : null}
           </div>
           <button type="button" className="project-modal-close" aria-label="Close character board" onClick={onClose}>
             ×
           </button>
         </div>
         <div className="character-modal-content">
-          <form ref={createForm} className="character-create-form" onSubmit={(event) => void createCharacter(event)}>
+          <div className="character-create-panel">
             <div className="character-form-heading">
-              <strong>Add a character</strong>
-              <span>{isDramaEpisode ? 'This character will belong to this episode.' : script.projectType === 'drama' ? 'This character will be shared across episodes.' : 'Add a character to this project.'}</span>
-            </div>
-            <label className="project-modal-name">
-              CHARACTER NAME
-              <input required maxLength={120} value={name} onChange={(event) => setName(event.target.value)} />
-            </label>
-            <label className="project-modal-name">
-              CHARACTER CATEGORY
-              <select value={category} onChange={(event) => {
-                const selectedCategory = characterCategories.find((item) => item.value === event.target.value)
-                if (selectedCategory) setCategory(selectedCategory.value)
-              }}>
-                {characterCategories.map((item) => <option value={item.value} key={item.value}>{item.title}</option>)}
-              </select>
-            </label>
-            <div className="project-modal-name character-alias-field">
-              <label htmlFor="character-alias-input">ALIAS NAMES</label>
-              <div className="character-alias-input-row">
-                <input
-                  id="character-alias-input"
-                  maxLength={120}
-                  value={aliasDraft}
-                  placeholder="e.g. Alex, The Specter"
-                  onChange={(event) => setAliasDraft(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
-                      event.preventDefault()
-                      addAlias()
-                    }
-                  }}
-                />
+              <div>
+                <strong>Add a character</strong>
+                <span>
+                  {isDrama
+                    ? selectedScopeEpisode
+                      ? `This character will be linked to ${formatEpisodeLabel(selectedScopeEpisode)}.`
+                      : 'This character will be linked to the drama across all episodes.'
+                    : 'Add a character to this project.'}
+                </span>
+              </div>
+              {variant === 'drawer' && (
                 <button
                   type="button"
-                  className="button button-outline character-alias-add"
-                  disabled={!aliasDraft.trim()}
-                  onClick={addAlias}
+                  className="button button-outline character-form-toggle"
+                  aria-expanded={isCreateFormOpen}
+                  onClick={() => setIsCreateFormOpen((current) => !current)}
                 >
-                  Add alias
+                  {isCreateFormOpen ? 'Hide form' : '+ Add character'}
                 </button>
-              </div>
-              {aliases.length > 0 && (
-                <div className="character-alias-chip-list" aria-label="Added alias names">
-                  {aliases.map((alias) => (
-                    <span className="character-alias-chip" key={alias}>
-                      {alias}
-                      <button
-                        type="button"
-                        aria-label={`Remove alias ${alias}`}
-                        onClick={() => setAliases((current) => current.filter((existing) => existing !== alias))}
-                      >×</button>
-                    </span>
-                  ))}
-                </div>
               )}
-              <small>Press Enter or Add alias to add another name. You can add up to 50.</small>
             </div>
-            <label className="project-modal-name">
-              DESCRIPTION
-              <textarea rows={2} maxLength={10000} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Who they are and their role in the story" />
-            </label>
-            <div className="character-form-row">
-              <label className="project-modal-name">
-                GENDER
-                <input maxLength={120} value={gender} onChange={(event) => setGender(event.target.value)} placeholder="e.g. nonbinary" />
-              </label>
-              <label className="project-modal-name">
-                AGE
-                <input maxLength={120} value={age} onChange={(event) => setAge(event.target.value)} placeholder="e.g. 34, mid-30s" />
-              </label>
-            </div>
-            <div className="character-form-row">
-              <label className="project-modal-name">
-                HEIGHT
-                <input maxLength={120} value={height} onChange={(event) => setHeight(event.target.value)} placeholder="e.g. 5'10&quot;" />
-              </label>
-              <label className="project-modal-name">
-                BUILD
-                <input maxLength={120} value={build} onChange={(event) => setBuild(event.target.value)} placeholder="e.g. lean, broad-shouldered" />
-              </label>
-            </div>
-            <label className="project-modal-name">
-              MANNERISMS
-              <textarea rows={2} maxLength={10000} value={mannerisms} onChange={(event) => setMannerisms(event.target.value)} placeholder="Gestures, posture, habits, vocal traits..." />
-            </label>
-            <div className="character-form-row">
-              <label className="project-modal-name character-file-input">
-                CHARACTER PHOTO
-                <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setPhoto(event.currentTarget.files?.[0] ?? null)} />
-                <small>JPG, PNG, or WebP · up to 4 MB</small>
-              </label>
-              <label className="project-modal-name character-file-input">
-                SAMPLE VOICE
-                <input type="file" accept="audio/mpeg,audio/mp4,audio/aac,audio/wav,audio/ogg,audio/webm" onChange={(event) => setVoice(event.currentTarget.files?.[0] ?? null)} />
-                <small>Audio · up to 4 MB</small>
-              </label>
-            </div>
-            {createError && <p className="project-modal-error" role="alert">{createError}</p>}
-            <div className="project-modal-actions">
-              <button className="button button-primary" type="submit" disabled={!name.trim() || isCreating}>
-                {isCreating ? 'Adding…' : 'Add character'}
-              </button>
-            </div>
-          </form>
+            {(variant !== 'drawer' || isCreateFormOpen) && (
+              <form ref={createForm} className="character-create-form" onSubmit={(event) => void createCharacter(event)}>
+                <label className="project-modal-name">
+                  CHARACTER NAME
+                  <input required maxLength={120} value={name} onChange={(event) => setName(event.target.value)} />
+                </label>
+                <div className={isDrama ? 'character-form-row' : undefined}>
+                  <label className="project-modal-name">
+                    CHARACTER CATEGORY
+                    <select value={category} onChange={(event) => {
+                      const selectedCategory = characterCategories.find((item) => item.value === event.target.value)
+                      if (selectedCategory) setCategory(selectedCategory.value)
+                    }}>
+                      {characterCategories.map((item) => <option value={item.value} key={item.value}>{item.title}</option>)}
+                    </select>
+                  </label>
+                  {isDrama && (
+                    <label className="project-modal-name">
+                      LINK TO
+                      <select
+                        value={targetEpisodeId}
+                        onChange={(event) => setTargetEpisodeId(event.target.value)}
+                      >
+                        {scopeSelectOptions.map((option) => (
+                          <option value={option.value} key={option.value || 'drama'}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                </div>
+                <div className="project-modal-name character-alias-field">
+                  <label htmlFor="character-alias-input">ALIAS NAMES</label>
+                  <div className="character-alias-input-row">
+                    <input
+                      id="character-alias-input"
+                      maxLength={120}
+                      value={aliasDraft}
+                      placeholder="e.g. Alex, The Specter"
+                      onChange={(event) => setAliasDraft(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault()
+                          addAlias()
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="button button-outline character-alias-add"
+                      disabled={!aliasDraft.trim()}
+                      onClick={addAlias}
+                    >
+                      Add alias
+                    </button>
+                  </div>
+                  {aliases.length > 0 && (
+                    <div className="character-alias-chip-list" aria-label="Added alias names">
+                      {aliases.map((alias) => (
+                        <span className="character-alias-chip" key={alias}>
+                          {alias}
+                          <button
+                            type="button"
+                            aria-label={`Remove alias ${alias}`}
+                            onClick={() => setAliases((current) => current.filter((existing) => existing !== alias))}
+                          >×</button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <small>Press Enter or Add alias to add another name. You can add up to 50.</small>
+                </div>
+                <label className="project-modal-name">
+                  DESCRIPTION
+                  <textarea rows={2} maxLength={10000} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Who they are and their role in the story" />
+                </label>
+                <div className="character-form-row">
+                  <label className="project-modal-name">
+                    GENDER
+                    <input maxLength={120} value={gender} onChange={(event) => setGender(event.target.value)} placeholder="e.g. nonbinary" />
+                  </label>
+                  <label className="project-modal-name">
+                    AGE
+                    <input maxLength={120} value={age} onChange={(event) => setAge(event.target.value)} placeholder="e.g. 34, mid-30s" />
+                  </label>
+                </div>
+                <div className="character-form-row">
+                  <label className="project-modal-name">
+                    HEIGHT
+                    <input maxLength={120} value={height} onChange={(event) => setHeight(event.target.value)} placeholder="e.g. 5'10&quot;" />
+                  </label>
+                  <label className="project-modal-name">
+                    BUILD
+                    <input maxLength={120} value={build} onChange={(event) => setBuild(event.target.value)} placeholder="e.g. lean, broad-shouldered" />
+                  </label>
+                </div>
+                <label className="project-modal-name">
+                  MANNERISMS
+                  <textarea rows={2} maxLength={10000} value={mannerisms} onChange={(event) => setMannerisms(event.target.value)} placeholder="Gestures, posture, habits, vocal traits..." />
+                </label>
+                <div className="character-form-row">
+                  <label className="project-modal-name character-file-input">
+                    CHARACTER PHOTO
+                    <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setPhoto(event.currentTarget.files?.[0] ?? null)} />
+                    <small>JPG, PNG, or WebP · up to 4 MB</small>
+                  </label>
+                  <label className="project-modal-name character-file-input">
+                    SAMPLE VOICE
+                    <input type="file" accept="audio/mpeg,audio/mp4,audio/aac,audio/wav,audio/ogg,audio/webm" onChange={(event) => setVoice(event.currentTarget.files?.[0] ?? null)} />
+                    <small>Audio · up to 4 MB</small>
+                  </label>
+                </div>
+                {createError && <p className="project-modal-error" role="alert">{createError}</p>}
+                <div className="project-modal-actions">
+                  <button className="button button-primary" type="submit" disabled={!name.trim() || isCreating}>
+                    {isCreating ? 'Adding…' : 'Add character'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
 
           <div className="character-list-heading">
-            <strong>{scene ? 'Select scene characters' : 'Character list'}</strong>
-            {scene && <span>{selectedCharacterIds.length} selected</span>}
+            <strong>{scene ? 'Select scene characters' : isDramaBoard ? 'All drama & episode characters' : 'Character list'}</strong>
+            <span>{scene ? `${selectedCharacterIds.length} selected` : `${characters.length} total`}</span>
           </div>
           {loadError && <p className="project-modal-error" role="alert">{loadError}</p>}
           {selectionError && <p className="project-modal-error" role="alert">{selectionError}</p>}
@@ -589,8 +815,16 @@ export function CharacterBoardModal({
             <div className="character-groups">
               {groups.map((group) => (
                 <section className="character-group" key={group.title}>
-                  <h3>{group.title}</h3>
-                  <CharacterCategorySections characters={group.characters} renderCharacter={renderCharacter} />
+                  <div className="character-group-heading">
+                    <h3>{group.title}</h3>
+                    <span>{group.characters.length}</span>
+                  </div>
+                  <CharacterCategorySections
+                    characters={group.characters}
+                    emptyText={group.emptyText}
+                    compactEmpty={isDramaBoard}
+                    renderCharacter={renderCharacter}
+                  />
                 </section>
               ))}
             </div>

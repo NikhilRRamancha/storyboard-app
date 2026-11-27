@@ -38,9 +38,13 @@ export const createCharacterSchema = z.object({
   mannerisms: z.string().max(10000).optional(),
 }).strict()
 
-export const updateCharacterCategorySchema = z.object({
-  category: z.enum(['main', 'supporting', 'background']),
-}).strict()
+export const updateCharacterSchema = z.object({
+  category: z.enum(['main', 'supporting', 'background']).optional(),
+  episodeId: z.string().uuid().nullable().optional(),
+}).strict().refine(
+  (value) => value.category !== undefined || value.episodeId !== undefined,
+  'At least one field is required.',
+)
 
 export const sceneCharactersSchema = z.object({
   characterIds: z.array(z.string().uuid()).max(100)
