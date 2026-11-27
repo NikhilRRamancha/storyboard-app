@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1795679278428,
+      "tag": "0000_demonic_wild_child",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795679530322,
+      "tag": "0001_redundant_oracle",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795681987347,
+      "tag": "0002_public_shinko_yamashiro",
+      "breakpoints": true
+    }
+  ]
+}
