@@ -7,6 +7,7 @@
     "dev": "vite",
     "dev:vercel": "node scripts/dev-vercel.mjs",
     "build": "tsc -b && tsc --noEmit -p tsconfig.api.json && vite build",
+    "build:vercel": "node scripts/build-vercel.mjs",
     "lint": "oxlint",
     "typecheck:api": "tsc --noEmit -p tsconfig.api.json",
     "db:generate": "drizzle-kit generate",

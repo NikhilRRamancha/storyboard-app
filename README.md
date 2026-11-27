@@ -60,19 +60,14 @@ Requirements: Node.js 20.9+, npm, and PostgreSQL 19. Docker Desktop is only need
 1. Create a Vercel project with the project root set to `storyboard-app` (this folder). The included `vercel.json` configures the Vite build and output.
 2. Create a separate Neon PostgreSQL database for production. Do not reuse the local database URL.
 3. Add these environment variables in Vercel for each required environment:
-   - `DATABASE_URL`: production Neon connection string.
+   - `DATABASE_URL`: pooled production Neon connection string for the app.
+   - `DATABASE_URL_UNPOOLED`: direct (non-pooled) production Neon connection string, scoped to Production. Vercel uses this only to apply migrations.
    - `BETTER_AUTH_SECRET`: at least 32 random characters, stored only as a server environment variable.
    - `BETTER_AUTH_URL`: the deployed app's canonical HTTPS origin.
    - `BETTER_AUTH_TRUSTED_ORIGINS`: comma-separated HTTPS origins for production/preview deployments that should accept sign-in requests.
-4. Apply migrations against the production database before the first deployment that uses the API:
+4. The Vercel production build runs `npm run db:migrate` before building the app. Preview deployments skip migrations. Ensure `DATABASE_URL_UNPOOLED` is set to the direct Neon URL (its hostname must not contain `-pooler`) before the first production deployment. The build fails rather than silently skipping migrations if this variable is missing or pooled.
 
-   ```powershell
-   $env:DATABASE_URL = "<production Neon connection string>"
-   npm run db:migrate
-   Remove-Item Env:DATABASE_URL
-   ```
-
-5. Deploy through the linked Vercel project or its Git integration. Keep development and production environment variables separate.
+5. Deploy through the linked Vercel project or its Git integration. Keep development, preview, and production database environment variables separate.
 
 ## API overview
 
