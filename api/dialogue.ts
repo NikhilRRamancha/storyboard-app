@@ -72,6 +72,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           speaker: cue.speaker,
           line: cue.line,
           delivery: cue.delivery ?? '',
+          extension: cue.extension ?? '',
           overlapGroupId: cue.overlapGroupId ?? null,
           overlapStart: cue.overlapStart ?? null,
           audioKey: cue.id ? audioKeys.get(cue.id) ?? '' : '',

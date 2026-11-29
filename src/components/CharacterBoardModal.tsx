@@ -1,5 +1,9 @@
-import { useRef, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from 'react'
+import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { apiRequest } from '../lib/api'
+import { getSceneCharacters } from '../lib/sceneCharacters'
+import { CharacterSceneWardrobe } from './WardrobeViews'
+import { useCharacters, useRefreshCharacters, useRefreshWardrobe } from '../hooks/queries'
+import { useWorkspaceStore } from '../stores/workspace'
 import type { CharacterCategory, CharacterRecord, EpisodeRecord, SceneRecord, ScriptRecord } from '../types/script'
 
 const characterCategories: { value: CharacterCategory; title: string }[] = [
@@ -78,11 +82,10 @@ function buildCharacterGroups(
 
 function CharacterCategorySelect({
   character,
-  onUpdated,
 }: {
   character: CharacterRecord
-  onUpdated: (character: CharacterRecord) => void
 }) {
+  const refreshCharacters = useRefreshCharacters(character.scriptId)
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState('')
 
@@ -91,11 +94,11 @@ function CharacterCategorySelect({
     setIsSaving(true)
     setError('')
     try {
-      const updated = await apiRequest<CharacterRecord>(`/api/characters/${character.id}`, {
+      await apiRequest<CharacterRecord>(`/api/characters/${character.id}`, {
         method: 'PATCH',
         body: JSON.stringify({ category }),
       })
-      onUpdated(updated)
+      await refreshCharacters()
     } catch (updateError) {
       setError(updateError instanceof Error ? updateError.message : 'Character category could not be updated.')
     } finally {
@@ -126,13 +129,12 @@ function CharacterScopeSelect({
   script,
   episodeId,
   character,
-  onUpdated,
 }: {
   script: ScriptRecord
   episodeId?: string
   character: CharacterRecord
-  onUpdated: (character: CharacterRecord) => void
 }) {
+  const refreshCharacters = useRefreshCharacters(character.scriptId)
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState('')
   const orderedEpisodes = [...script.episodes].sort((left, right) => left.position - right.position)
@@ -153,11 +155,11 @@ function CharacterScopeSelect({
     setIsSaving(true)
     setError('')
     try {
-      const updated = await apiRequest<CharacterRecord>(`/api/characters/${character.id}`, {
+      await apiRequest<CharacterRecord>(`/api/characters/${character.id}`, {
         method: 'PATCH',
         body: JSON.stringify({ episodeId: normalizedNext }),
       })
-      onUpdated(updated)
+      await refreshCharacters()
     } catch (updateError) {
       setError(updateError instanceof Error ? updateError.message : 'Character link could not be updated.')
     } finally {
@@ -226,10 +228,6 @@ type CharacterBoardModalProps = {
   script: ScriptRecord
   episodeId?: string
   scene?: SceneRecord
-  characters: CharacterRecord[]
-  isLoading: boolean
-  loadError: string
-  onCharactersChange: Dispatch<SetStateAction<CharacterRecord[]>>
   onClose: () => void
   onSceneCharactersChange: (sceneId: string, characterIds: string[]) => void
 }
@@ -239,20 +237,22 @@ type AssetType = 'photo' | 'voice'
 type CharacterListPageProps = {
   script: ScriptRecord
   episodeId?: string
-  characters: CharacterRecord[]
-  isLoading: boolean
-  loadError: string
-  onCharacterUpdated: (character: CharacterRecord) => void
+  onOpenWardrobe: () => void
 }
 
 export function CharacterListPage({
   script,
   episodeId,
-  characters,
-  isLoading,
-  loadError,
-  onCharacterUpdated,
+  onOpenWardrobe,
 }: CharacterListPageProps) {
+  const charactersQuery = useCharacters(script.id, episodeId)
+  const selectedSceneId = useWorkspaceStore((state) => state.selectedId)
+  const clearSelectedScene = useWorkspaceStore((state) => state.setSelectedId)
+  const selectedScene = script.acts.flatMap((act) => act.scenes).find((scene) => scene.id === selectedSceneId)
+  const allCharacters = charactersQuery.data ?? []
+  const characters = selectedScene ? getSceneCharacters(selectedScene, allCharacters) : allCharacters
+  const isLoading = charactersQuery.isPending
+  const loadError = charactersQuery.error?.message ?? ''
   const isDramaEpisode = script.projectType === 'drama' && Boolean(episodeId)
   const isDramaBoard = script.projectType === 'drama' && !episodeId
   const groups = buildCharacterGroups(script, characters, episodeId)
@@ -270,13 +270,12 @@ export function CharacterListPage({
           <span>{getCharacterScopeLabel(script, character)}</span>
         </div>
       </div>
-      <CharacterCategorySelect character={character} onUpdated={onCharacterUpdated} />
+      <CharacterCategorySelect character={character} />
       {script.projectType === 'drama' && (
         <CharacterScopeSelect
           script={script}
           episodeId={episodeId}
           character={character}
-          onUpdated={onCharacterUpdated}
         />
       )}
       {character.aliases.length > 0 && (
@@ -294,6 +293,9 @@ export function CharacterListPage({
           {character.build && <div><dt>BUILD</dt><dd>{character.build}</dd></div>}
           {character.mannerisms && <div><dt>MANNERISMS</dt><dd>{character.mannerisms}</dd></div>}
         </dl>
+      )}
+      {selectedScene && (
+        <CharacterSceneWardrobe script={script} scene={selectedScene} character={character} onOpenWardrobe={onOpenWardrobe} />
       )}
       {character.voiceUrl && (
         <div className="character-voice">
@@ -313,13 +315,23 @@ export function CharacterListPage({
           <p>{isDramaEpisode
             ? 'Shared drama characters and characters created for this episode.'
             : script.projectType === 'drama' ? 'Characters linked to the drama or individual episodes.' : `Characters in ${script.title}.`}</p>
+          {selectedScene && (
+            <p className="character-modal-subtitle">
+              Showing characters in {selectedScene.title}.{' '}
+              <button type="button" className="breadcrumb-link" onClick={() => clearSelectedScene('')}>Show all characters</button>
+            </p>
+          )}
         </div>
       </header>
       {loadError && <p className="project-modal-error" role="alert">{loadError}</p>}
       {isLoading ? <p className="character-empty">Loading characters…</p> : characters.length === 0 ? (
         <div className="character-page-empty">
-          <strong>No characters yet</strong>
-          <span>Use Add character to create the first character for this board.</span>
+          <strong>{selectedScene ? 'No characters in this scene' : 'No characters yet'}</strong>
+          <span>
+            {selectedScene
+              ? 'Link characters to this scene or add dialogue for them.'
+              : 'Use Add character to create the first character for this board.'}
+          </span>
         </div>
       ) : (
         <div className="character-groups">
@@ -348,13 +360,15 @@ export function CharacterBoardModal({
   script,
   episodeId,
   scene,
-  characters,
-  isLoading,
-  loadError,
-  onCharactersChange,
   onClose,
   onSceneCharactersChange,
 }: CharacterBoardModalProps) {
+  const charactersQuery = useCharacters(script.id, episodeId)
+  const characters = charactersQuery.data ?? []
+  const isLoading = charactersQuery.isPending
+  const loadError = charactersQuery.error?.message ?? ''
+  const refreshCharacters = useRefreshCharacters(script.id)
+  const refreshWardrobe = useRefreshWardrobe(script.id)
   const [selectedCharacterIds, setSelectedCharacterIds] = useState<string[]>(scene?.characterIds ?? [])
   const [name, setName] = useState('')
   const [category, setCategory] = useState<CharacterCategory>('supporting')
@@ -381,7 +395,7 @@ export function CharacterBoardModal({
     const uploadKey = `${characterId}:${type}`
     setUploading((current) => new Set(current).add(uploadKey))
     try {
-      const updated = await apiRequest<CharacterRecord>(
+      await apiRequest<CharacterRecord>(
         `/api/characters/${characterId}/assets?type=${type}`,
         {
           method: 'PUT',
@@ -389,7 +403,7 @@ export function CharacterBoardModal({
           body: file,
         },
       )
-      onCharactersChange((current) => current.map((character) => character.id === characterId ? updated : character))
+      await refreshCharacters()
     } finally {
       setUploading((current) => {
         const next = new Set(current)
@@ -431,7 +445,7 @@ export function CharacterBoardModal({
           mannerisms: mannerisms.trim(),
         }),
       })
-      onCharactersChange((current) => [...current, created])
+      await refreshCharacters()
       setName('')
       setCategory('supporting')
       setTargetEpisodeId(episodeId ?? '')
@@ -509,6 +523,7 @@ export function CharacterBoardModal({
         },
       )
       setSelectedCharacterIds(saved.characterIds)
+      void refreshWardrobe()
       onSceneCharactersChange(scene.id, saved.characterIds)
     } catch (error) {
       setSelectedCharacterIds(previousIds)
@@ -566,16 +581,12 @@ export function CharacterBoardModal({
           </label>
         )}
       </div>
-      <CharacterCategorySelect
-        character={character}
-        onUpdated={(updated) => onCharactersChange((current) => current.map((item) => item.id === updated.id ? updated : item))}
-      />
+      <CharacterCategorySelect character={character} />
       {isDrama && (
         <CharacterScopeSelect
           script={script}
           episodeId={episodeId}
           character={character}
-          onUpdated={(updated) => onCharactersChange((current) => current.map((item) => item.id === updated.id ? updated : item))}
         />
       )}
       {(character.gender || character.age || character.description || character.height || character.build || character.mannerisms) && (

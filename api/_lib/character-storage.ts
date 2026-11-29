@@ -1,6 +1,6 @@
 import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
-import type { characters, dialogueCues } from './schema.js'
+import type { characters, dialogueCues, wardrobeItems } from './schema.js'
 
 export const characterAssetsBucket = 'storyboard-character-assets'
 
@@ -74,6 +74,16 @@ export async function toCharacterRecord(character: CharacterRow) {
   }
 }
 
+export async function toWardrobeRecord(item: typeof wardrobeItems.$inferSelect) {
+  return {
+    id: item.id,
+    scriptId: item.scriptId,
+    name: item.name,
+    description: item.description,
+    imageUrl: item.imageKey ? await signAssetUrl(item.imageKey) : null,
+  }
+}
+
 export async function toDialogueRecord(cue: DialogueCueRow) {
   const audioUrl = cue.audioKey ? await signAssetUrl(cue.audioKey) : null
   return {
@@ -86,6 +96,7 @@ export async function toDialogueRecord(cue: DialogueCueRow) {
     speaker: cue.speaker,
     line: cue.line,
     delivery: cue.delivery,
+    extension: cue.extension,
     audioUrl,
     overlapGroupId: cue.overlapGroupId,
     overlapStart: cue.overlapStart,

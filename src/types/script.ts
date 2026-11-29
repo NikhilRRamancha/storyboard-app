@@ -8,6 +8,7 @@ export type DialogueCueRecord = {
   characterId: string | null
   line: string
   delivery: string
+  extension?: string
   audioUrl: string | null
   overlapGroupId: string | null
   overlapStart: number | null
@@ -28,8 +29,19 @@ export type SceneRecord = {
   props: string[]
   imageUrl: string
   characterIds?: string[]
+  sceneNumber?: string
+  setting?: string
+  timeOfDay?: string
+  transitionIn?: string
+  transitionOut?: string
+  elements?: SceneElement[]
+  actions?: SceneAction[]
   dialogueCues: DialogueCueRecord[]
 }
+
+export type SceneElement = { id?: string; type: 'subheader' | 'shot' | 'intercut'; text: string }
+
+export type SceneAction = { id?: string; afterCueId: string | null; text: string }
 
 export type CharacterRecord = {
   id: string
@@ -50,6 +62,34 @@ export type CharacterRecord = {
 }
 
 export type CharacterCategory = 'main' | 'supporting' | 'background'
+
+export type WardrobeItem = {
+  id: string
+  scriptId: string
+  name: string
+  description: string
+  imageUrl: string | null
+}
+
+export type WardrobeOutfit = {
+  id: string
+  sceneId: string
+  name: string
+  wardrobeIds: string[]
+}
+
+export type WardrobeAssignment = {
+  sceneId: string
+  characterId: string
+  wardrobeId: string
+}
+
+export type WardrobeData = {
+  items: WardrobeItem[]
+  assignments: WardrobeAssignment[]
+  sceneItems: { sceneId: string; wardrobeId: string }[]
+  outfits: WardrobeOutfit[]
+}
 
 export type ActRecord = {
   id: string

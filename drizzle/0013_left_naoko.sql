@@ -1,0 +1,1 @@
+ALTER TABLE "wardrobe_items" ADD COLUMN "image_key" text DEFAULT '' NOT NULL;

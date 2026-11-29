@@ -111,6 +111,11 @@ export const scenes = pgTable('scenes', {
   location: varchar('location', { length: 300 }).notNull().default(''),
   locationDescription: text('location_description').notNull().default(''),
   action: text('action').notNull().default(''),
+  sceneNumber: varchar('scene_number', { length: 20 }).notNull().default(''),
+  setting: varchar('setting', { length: 20 }).notNull().default(''),
+  timeOfDay: varchar('time_of_day', { length: 60 }).notNull().default(''),
+  transitionIn: varchar('transition_in', { length: 60 }).notNull().default(''),
+  transitionOut: varchar('transition_out', { length: 60 }).notNull().default(''),
   emotion: varchar('emotion', { length: 200 }).notNull().default(''),
   shot: varchar('shot', { length: 200 }).notNull().default(''),
   props: jsonb('props').$type<string[]>().notNull().default([]),
@@ -151,6 +156,52 @@ export const sceneCharacters = pgTable('scene_characters', {
   index('scene_characters_character_idx').on(table.characterId),
 ])
 
+export const wardrobeItems = pgTable('wardrobe_items', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  scriptId: uuid('script_id').notNull().references(() => scripts.id, { onDelete: 'cascade' }),
+  name: varchar('name', { length: 200 }).notNull(),
+  description: text('description').notNull().default(''),
+  imageKey: text('image_key').notNull().default(''),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('wardrobe_items_script_idx').on(table.scriptId),
+])
+
+export const sceneWardrobe = pgTable('scene_wardrobe', {
+  sceneId: uuid('scene_id').notNull().references(() => scenes.id, { onDelete: 'cascade' }),
+  characterId: uuid('character_id').notNull().references(() => characters.id, { onDelete: 'cascade' }),
+  wardrobeId: uuid('wardrobe_id').notNull().references(() => wardrobeItems.id, { onDelete: 'cascade' }),
+}, (table) => [
+  primaryKey({ columns: [table.sceneId, table.characterId, table.wardrobeId] }),
+  index('scene_wardrobe_wardrobe_idx').on(table.wardrobeId),
+])
+
+export const sceneWardrobeItems = pgTable('scene_wardrobe_items', {
+  sceneId: uuid('scene_id').notNull().references(() => scenes.id, { onDelete: 'cascade' }),
+  wardrobeId: uuid('wardrobe_id').notNull().references(() => wardrobeItems.id, { onDelete: 'cascade' }),
+}, (table) => [
+  primaryKey({ columns: [table.sceneId, table.wardrobeId] }),
+  index('scene_wardrobe_items_wardrobe_idx').on(table.wardrobeId),
+])
+
+export const wardrobeOutfits = pgTable('wardrobe_outfits', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  sceneId: uuid('scene_id').notNull().references(() => scenes.id, { onDelete: 'cascade' }),
+  name: varchar('name', { length: 200 }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  index('wardrobe_outfits_scene_idx').on(table.sceneId),
+])
+
+export const wardrobeOutfitItems = pgTable('wardrobe_outfit_items', {
+  outfitId: uuid('outfit_id').notNull().references(() => wardrobeOutfits.id, { onDelete: 'cascade' }),
+  wardrobeId: uuid('wardrobe_id').notNull().references(() => wardrobeItems.id, { onDelete: 'cascade' }),
+}, (table) => [
+  primaryKey({ columns: [table.outfitId, table.wardrobeId] }),
+  index('wardrobe_outfit_items_wardrobe_idx').on(table.wardrobeId),
+])
+
 export const dialogueCues = pgTable('dialogue_cues', {
   id: uuid('id').defaultRandom().primaryKey(),
   sceneId: uuid('scene_id').notNull().references(() => scenes.id, { onDelete: 'cascade' }),
@@ -161,6 +212,7 @@ export const dialogueCues = pgTable('dialogue_cues', {
   speaker: varchar('speaker', { length: 120 }).notNull(),
   line: text('line').notNull(),
   delivery: text('delivery').notNull().default(''),
+  extension: varchar('extension', { length: 40 }).notNull().default(''),
   audioKey: text('audio_key').notNull().default(''),
   overlapGroupId: uuid('overlap_group_id'),
   overlapStart: integer('overlap_start'),
@@ -169,6 +221,66 @@ export const dialogueCues = pgTable('dialogue_cues', {
 }, (table) => [
   index('dialogue_scene_time_idx').on(table.sceneId, table.seconds, table.position),
 ])
+
+export const sceneElements = pgTable('scene_elements', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  sceneId: uuid('scene_id').notNull().references(() => scenes.id, { onDelete: 'cascade' }),
+  position: integer('position').notNull(),
+  type: varchar('type', { length: 20 }).notNull(),
+  text: varchar('text', { length: 300 }).notNull(),
+}, (table) => [
+  index('scene_elements_scene_position_idx').on(table.sceneId, table.position),
+])
+
+export const sceneActions = pgTable('scene_actions', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  sceneId: uuid('scene_id').notNull().references(() => scenes.id, { onDelete: 'cascade' }),
+  position: integer('position').notNull(),
+  // Deliberately not a foreign key: dialogue is replaced wholesale on save and would null this out.
+  afterCueId: uuid('after_cue_id'),
+  text: text('text').notNull(),
+}, (table) => [
+  index('scene_actions_scene_position_idx').on(table.sceneId, table.position),
+])
+
+export const chatMessages = pgTable('chat_messages', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  scriptId: uuid('script_id').notNull().references(() => scripts.id, { onDelete: 'cascade' }),
+  role: varchar('role', { length: 12 }).notNull(),
+  content: text('content').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('chat_messages_script_created_idx').on(table.scriptId, table.createdAt),
+])
+
+// Suggestions the user edited before using them; fed back into prompts as style examples.
+export const aiCorrections = pgTable('ai_corrections', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  kind: varchar('kind', { length: 20 }).notNull(),
+  original: text('original').notNull(),
+  final: text('final').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('ai_corrections_user_created_idx').on(table.userId, table.createdAt),
+])
+
+export const userAiSettings = pgTable('user_ai_settings', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  // Lower numbers are tried first; the primary connection is 0.
+  priority: integer('priority').notNull().default(0),
+  provider: varchar('provider', { length: 30 }).notNull(),
+  baseUrl: text('base_url').notNull(),
+  model: varchar('model', { length: 120 }).notNull(),
+  chatModel: varchar('chat_model', { length: 120 }).notNull().default(''),
+  // AES-256-GCM encrypted; never returned to the client.
+  apiKeyEncrypted: text('api_key_encrypted').notNull().default(''),
+  keyHint: varchar('key_hint', { length: 8 }).notNull().default(''),
+  verifiedAt: timestamp('verified_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [index('user_ai_settings_user_idx').on(table.userId)])
 
 export const usersRelations = relations(users, ({ many }) => ({
   scripts: many(scripts),
@@ -243,7 +355,12 @@ export const schema = {
   scenesRelations,
   characters,
   sceneCharacters,
-  charactersRelations,
+  wardrobeItems,
+  sceneWardrobe,
+  sceneWardrobeItems,
+  wardrobeOutfits,
+  wardrobeOutfitItems,
+  sceneElements,
   sceneCharactersRelations,
   dialogueCuesRelations,
 }

@@ -4,7 +4,8 @@ import { getOwnedAct, getOwnedScene } from './_lib/access.js'
 import { requireUserId } from './_lib/auth.js'
 import { getDatabase } from './_lib/db.js'
 import { getStringParam, handleApiError, methodNotAllowed } from './_lib/http.js'
-import { characters, sceneCharacters, scripts } from './_lib/schema.js'
+import { characters, sceneCharacters, sceneWardrobe, scripts } from './_lib/schema.js'
+import { pruneSceneOutfits } from './_lib/outfits.js'
 import { sceneCharactersSchema } from './_lib/validation.js'
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -38,12 +39,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     await db.transaction(async (tx) => {
+      const previous = await tx.select({ characterId: sceneCharacters.characterId }).from(sceneCharacters)
+        .where(eq(sceneCharacters.sceneId, sceneId))
+      const removedIds = previous.map((row) => row.characterId).filter((id) => !characterIds.includes(id))
       await tx.delete(sceneCharacters).where(eq(sceneCharacters.sceneId, sceneId))
       if (characterIds.length > 0) {
         await tx.insert(sceneCharacters).values(characterIds.map((characterId) => ({
           sceneId,
           characterId,
         })))
+      }
+      if (removedIds.length > 0) {
+        await tx.delete(sceneWardrobe)
+          .where(and(eq(sceneWardrobe.sceneId, sceneId), inArray(sceneWardrobe.characterId, removedIds)))
+        await pruneSceneOutfits(tx, sceneId)
       }
       await tx.update(scripts).set({ updatedAt: new Date() }).where(eq(scripts.id, scene.scriptId))
     })

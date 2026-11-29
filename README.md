@@ -5,6 +5,7 @@ A React, Vite, and TypeScript storyboard app with a Node.js API designed for Ver
 ## Architecture
 
 - **Frontend:** React + Vite. The application provides its own email/password sign-up and sign-in screens.
+- **Client state:** TanStack React Query caches project, episode, and character data per signed-in workspace. Zustand holds shared UI selection and filters. Editable storyboard drafts remain in the query cache until saved; expiring asset URLs are refreshed without replacing those drafts.
 - **Authentication:** Self-hosted Better Auth. User profiles, password hashes, sessions, and verification records live in the app's PostgreSQL database; sessions use secure HTTP-only cookies. No hosted identity provider is used.
 - **API:** Vercel Node.js functions under `api/`, protected by Better Auth database-backed sessions.
 - **Database:** PostgreSQL via Drizzle ORM and Postgres.js. Use a local PostgreSQL database for development and a separate Neon PostgreSQL database for production; both use the same schema and migrations.
@@ -17,6 +18,8 @@ New acts and scenes are numbered automatically by position: acts use Roman numer
 Adding a scene opens a form to edit its title and choose the act it belongs to.
 Changing a scene's start time or duration shifts the start times of all following scenes in act/scene order, including the first scene of each later act.
 Character boards are available on movie/reel projects, drama boards, and individual drama episodes. Drama episodes show shared project characters alongside episode-only characters. Characters are grouped as main, supporting, or background, and their category can be changed from the character board. Character records can include multiple alias names, gender, age, descriptions, photos, and voice samples. The storyboard summary row shows a clickable character count beside Prop Ideas; it opens the scoped character list and lets you select characters for the current scene.
+Scenes follow screenplay structure: scene number, INT./EXT. setting, location, time of day, transitions in/out, Action, subheaders/shots/intercuts, and dialogue with extensions (V.O., O.S., CONT'D) and parentheticals. Use **Import script** to paste or upload Fountain/plain screenplay text (PDF is not supported); scenes are added in a new act.
+
 The Conversation timeline lets you add and edit dialogue in a form, select a character, write the line and delivery tone, optionally upload an MP3 (4 MB max), and drag dialogue bubbles to reorder them within a scene. Select adjacent bubbles and group them as an overlapping argument; each later bubble shows the preceding speaker's words up to the interruption point above the new line. Click the preceding line to set or adjust each cut-in, and ungroup it to return to regular dialogue.
 
 ## Local development
@@ -91,6 +94,11 @@ Requirements: Node.js 20.9+, npm, and PostgreSQL 19. Docker Desktop is only need
 - `GET/POST /api/scenes?actId=...` — list or add scenes.
 - `PATCH/DELETE /api/scenes/:sceneId` — update or remove a scene.
 - `GET/PUT /api/dialogue?sceneId=...` — read or replace a scene's dialogue cues.
+- `PUT /api/scene-elements?sceneId=...` — replace a scene's subheaders, shots and intercuts.
+- `POST /api/script-import` — import parsed screenplay scenes (heading, action, elements, dialogue, transitions, action notes between dialogue) into a new act, creating missing characters.
+- `POST /api/script-parse` — AI parse of raw script text into the same scene structure. Uses the signed-in user's AI connections (Settings → AI); there is no server-wide key. The import modal falls back to the built-in parser on failure.
+  Best input format is Fountain-style: blank lines between blocks, `INT. PLACE - TIME` headings, an ALL-CAPS character name on its own line, an optional `(parenthetical)`, then dialogue, and transitions like `CUT TO:`.
+- `/api/ai-settings` — per-user AI connections (provider, base URL, models, key encrypted with AES-256-GCM, never returned). `GET` lists, `POST` adds, `PUT ?id=` edits, `DELETE ?id=` removes, `POST ?action=test[&id=]` tests, `POST ?action=reorder` sets priority. The primary connection is used first and the next ones are fallbacks on failure (bad key, no credit). Only tested connections are used and the Assistant button needs one. Production requires https and rejects private hosts, so Ollama is local-dev only.
 - `PUT /api/dialogue/:cueId/audio` — upload or replace a dialogue cue's private MP3 sample (4 MB max).
 
 Projects open at `/:projectId`; drama episodes open at `/:projectId/:episodeId`. Character boards have dedicated routes at `/:projectId/characters` and `/:projectId/:episodeId/characters`. Refreshing any of these routes opens the corresponding project, episode, or character board.
@@ -100,6 +108,7 @@ Projects open at `/:projectId`; drama episodes open at `/:projectId/:episodeId`.
 ```powershell
 npm run build
 npm run lint
+node --import tsx --test tests\client-state.test.ts
 npm run db:generate
 npm run db:migrate
 npm run db:seed

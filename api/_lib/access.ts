@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import { getDatabase } from './db.js'
 import { toDialogueRecord } from './character-storage.js'
-import { acts, characters, dialogueCues, episodes, sceneCharacters, scenes, scripts } from './schema.js'
+import { acts, characters, dialogueCues, episodes, sceneActions, sceneCharacters, sceneElements, scenes, scripts } from './schema.js'
 
 export async function getOwnedScript(userId: string, scriptId: string) {
   const db = getDatabase()
@@ -117,6 +117,24 @@ export async function getFullScript(userId: string, scriptId: string, episodeId?
     cuesByScene.set(cue.sceneId, sceneCues)
   }
   const characterIdsByScene = new Map<string, string[]>()
+  const elementRows = sceneIds.length
+    ? await db.select().from(sceneElements).where(inArray(sceneElements.sceneId, sceneIds)).orderBy(asc(sceneElements.position))
+    : []
+  const elementsByScene = new Map<string, { id: string; type: string; text: string }[]>()
+  const actionRows = sceneIds.length
+    ? await db.select().from(sceneActions).where(inArray(sceneActions.sceneId, sceneIds)).orderBy(asc(sceneActions.position))
+    : []
+  const actionsByScene = new Map<string, { id: string; afterCueId: string | null; text: string }[]>()
+  for (const action of actionRows) {
+    const list = actionsByScene.get(action.sceneId) ?? []
+    list.push({ id: action.id, afterCueId: action.afterCueId, text: action.text })
+    actionsByScene.set(action.sceneId, list)
+  }
+  for (const element of elementRows) {
+    const sceneElementsList = elementsByScene.get(element.sceneId) ?? []
+    sceneElementsList.push({ id: element.id, type: element.type, text: element.text })
+    elementsByScene.set(element.sceneId, sceneElementsList)
+  }
   for (const link of characterLinks) {
     const sceneCharacterIds = characterIdsByScene.get(link.sceneId) ?? []
     sceneCharacterIds.push(link.characterId)
@@ -138,6 +156,8 @@ export async function getFullScript(userId: string, scriptId: string, episodeId?
       scenes: (scenesByAct.get(act.id) ?? []).map((scene) => ({
         ...scene,
         characterIds: characterIdsByScene.get(scene.id) ?? [],
+        elements: elementsByScene.get(scene.id) ?? [],
+        actions: actionsByScene.get(scene.id) ?? [],
         dialogueCues: cuesByScene.get(scene.id) ?? [],
       })),
     })),

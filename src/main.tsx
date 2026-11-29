@@ -1,8 +1,10 @@
-import { StrictMode, useState, type FormEvent } from 'react'
+import { StrictMode, useEffect, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import './index.css'
 import App from './App.tsx'
 import { authClient } from './lib/auth-client'
+import { useWorkspaceStore } from './stores/workspace'
 
 function AuthScreen() {
   const [isRegistering, setIsRegistering] = useState(false)
@@ -97,12 +99,23 @@ function AuthScreen() {
   )
 }
 
+function Workspace({ user }: { user: { name: string; email: string } }) {
+  const [queryClient] = useState(() => new QueryClient({
+    defaultOptions: {
+      queries: { staleTime: Infinity, gcTime: Infinity, retry: false },
+    },
+  }))
+  useEffect(() => () => useWorkspaceStore.getState().reset(), [])
+
+  return <QueryClientProvider client={queryClient}><App user={user} /></QueryClientProvider>
+}
+
 function AuthenticatedApp() {
   const { data: session, isPending, error } = authClient.useSession()
   if (isPending) return <div className="auth-loading">Loading your workspace…</div>
   if (error) return <div className="auth-loading" role="alert">Could not check your session: {error.message}</div>
   return session
-    ? <App user={{ name: session.user.name, email: session.user.email }} />
+    ? <Workspace key={session.user.id} user={{ name: session.user.name, email: session.user.email }} />
     : <AuthScreen />
 }
 

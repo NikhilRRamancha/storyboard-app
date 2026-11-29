@@ -1,5 +1,6 @@
 import { useState, type FormEvent, type KeyboardEvent } from 'react'
 import { apiRequest } from '../lib/api'
+import { useCharacters, useRefreshCharacters } from '../hooks/queries'
 import type { CharacterRecord, DialogueCueRecord, SceneView } from '../types/script'
 
 type DialogueCueModalProps = {
@@ -7,9 +8,7 @@ type DialogueCueModalProps = {
   scriptId: string
   episodeId?: string
   cue?: DialogueCueRecord
-  characters: CharacterRecord[]
   onClose: () => void
-  onCharacterCreated: (character: CharacterRecord) => void
   onSave: (scene: SceneView, cue: DialogueCueRecord) => Promise<DialogueCueRecord>
   onAudioUploaded: (sceneId: string, cue: DialogueCueRecord) => void
 }
@@ -21,12 +20,13 @@ export function DialogueCueModal({
   scriptId,
   episodeId,
   cue,
-  characters,
   onClose,
-  onCharacterCreated,
   onSave,
   onAudioUploaded,
 }: DialogueCueModalProps) {
+  const charactersQuery = useCharacters(scriptId, episodeId)
+  const characters = charactersQuery.data ?? []
+  const refreshCharacters = useRefreshCharacters(scriptId)
   const [cueId, setCueId] = useState(() => cue?.id ?? crypto.randomUUID())
   const [savedCue, setSavedCue] = useState(cue)
   const [characterId, setCharacterId] = useState(cue?.characterId ?? (cue ? '__legacy' : ''))
@@ -37,6 +37,7 @@ export function DialogueCueModal({
   const [isCreatingCharacter, setIsCreatingCharacter] = useState(false)
   const [line, setLine] = useState(cue?.line ?? '')
   const [delivery, setDelivery] = useState(cue?.delivery ?? '')
+  const [extension, setExtension] = useState(cue?.extension ?? '')
   const [audioFile, setAudioFile] = useState<File | null>(null)
   const [error, setError] = useState('')
   const [isSaving, setIsSaving] = useState(false)
@@ -69,7 +70,7 @@ export function DialogueCueModal({
           category: 'background',
         }),
       })
-      onCharacterCreated(created)
+      await refreshCharacters()
       setCharacterId(created.id)
       setCharacterQuery(created.name)
       setIsCharacterListOpen(false)
@@ -142,6 +143,7 @@ export function DialogueCueModal({
       speaker: selectedCharacter ? characterQuery.trim() : savedCue?.speaker ?? '',
       line: line.trim(),
       delivery: delivery.trim(),
+      extension,
       audioUrl: savedCue?.audioUrl ?? null,
       overlapGroupId: savedCue?.overlapGroupId ?? null,
       overlapStart: savedCue?.overlapStart ?? null,
@@ -198,6 +200,7 @@ export function DialogueCueModal({
           </button>
         </div>
         <form className="dialogue-form" onSubmit={(event) => void submit(event)}>
+          {charactersQuery.error && <p className="project-modal-error" role="alert">{charactersQuery.error.message}</p>}
           <div
             className="dialogue-character-autocomplete"
             onBlur={(event) => {
@@ -283,8 +286,16 @@ export function DialogueCueModal({
             <textarea required rows={4} maxLength={10000} value={line} onChange={(event) => setLine(event.target.value)} placeholder="Enter what the character says..." />
           </label>
           <label className="project-modal-name">
-            TONE / DELIVERY
-            <textarea rows={2} maxLength={10000} value={delivery} onChange={(event) => setDelivery(event.target.value)} placeholder="e.g. quietly, with restrained anger" />
+            EXTENSION
+            <select value={extension} onChange={(event) => setExtension(event.target.value)}>
+              <option value="">None</option>
+              {['V.O.', 'O.S.', 'O.C.', "CONT'D", 'FILTERED'].map((option) => <option key={option} value={option}>{option}</option>)}
+              {extension && !['V.O.', 'O.S.', 'O.C.', "CONT'D", 'FILTERED'].includes(extension) && <option value={extension}>{extension}</option>}
+            </select>
+          </label>
+          <label className="project-modal-name">
+            PARENTHETICAL
+            <textarea rows={2} maxLength={10000} value={delivery} onChange={(event) => setDelivery(event.target.value)} placeholder="e.g. whispering, into phone" />
           </label>
           <label className="project-modal-name dialogue-audio-input">
             MP3 AUDIO

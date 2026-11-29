@@ -1,12 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type SetStateAction } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import './App.css'
 import { formatTime } from './data/timeline'
 import { apiRequest } from './lib/api'
 import { authClient } from './lib/auth-client'
+import { characterKeys, scriptKeys, useAiSettings, useCharacters, useScript, useScripts, useWardrobe } from './hooks/queries'
+import { getSceneCharacters } from './lib/sceneCharacters'
+import { useWorkspaceStore } from './stores/workspace'
 import { ArgumentOverlapModal } from './components/ArgumentOverlapModal'
 import { CharacterBoardModal, CharacterListPage } from './components/CharacterBoardModal'
+import { getSceneWardrobeIds, WardrobePage } from './components/WardrobeViews'
 import { DialogueCueModal } from './components/DialogueCueModal'
-import type { ActRecord, CharacterRecord, DialogueCueRecord, EpisodeRecord, ProjectType, SceneRecord, SceneView, ScriptRecord, ScriptSummary } from './types/script'
+import { AssistantPanel } from './components/AssistantPanel'
+import { SettingsPage, isSettingsTab, type SettingsTab } from './components/SettingsPage'
+import type { ActRecord, DialogueCueRecord, EpisodeRecord, ProjectType, SceneAction, SceneElement, SceneRecord, SceneView, ScriptRecord, ScriptSummary } from './types/script'
+import { parseScreenplay, type ParsedScene } from './lib/screenplay'
 
 type IconName =
   | 'search'
@@ -31,6 +39,7 @@ type ProjectRoute = {
   projectId: string
   episodeId: string
   page: 'storyboard' | 'characters' | 'profile' | 'settings'
+  settingsTab?: SettingsTab
 }
 
 function parseProjectRoute(pathname: string): ProjectRoute {
@@ -38,8 +47,8 @@ function parseProjectRoute(pathname: string): ProjectRoute {
   if (firstSegment === 'profile' && !secondSegment) {
     return { projectId: '', episodeId: '', page: 'profile' }
   }
-  if (firstSegment === 'settings' && !secondSegment) {
-    return { projectId: '', episodeId: '', page: 'settings' }
+  if (firstSegment === 'settings' && (!secondSegment || isSettingsTab(secondSegment)) && !thirdSegment) {
+    return { projectId: '', episodeId: '', page: 'settings', settingsTab: isSettingsTab(secondSegment) ? secondSegment : 'general' }
   }
   const page = secondSegment === 'characters' || thirdSegment === 'characters' ? 'characters' : 'storyboard'
   const episodeId = secondSegment && secondSegment !== 'characters' ? secondSegment : ''
@@ -190,6 +199,82 @@ function scrollToTimelineScene(sceneId: string) {
   })
 }
 
+function ActionSlot({
+  actions,
+  anchorId,
+  onChange,
+}: {
+  actions: SceneAction[]
+  anchorId: string | null
+  onChange: (next: SceneAction[]) => void | Promise<void>
+}) {
+  const [isAdding, setIsAdding] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [editingIndex, setEditingIndex] = useState<number | null>(null)
+  const [editDraft, setEditDraft] = useState('')
+
+  return (
+    <div className={`action-slot ${actions.length === 0 && !isAdding ? 'action-slot-empty' : ''}`}>
+      {actions.map((action, index) => (
+        <details className="action-note" key={action.id ?? index}>
+          <summary><span>ACTION</span><em>{action.text}</em></summary>
+          {editingIndex === index ? (
+            <div className="action-form">
+              <textarea rows={3} autoFocus value={editDraft} onChange={(event) => setEditDraft(event.target.value)} />
+              <div>
+                <button type="button" onClick={() => setEditingIndex(null)}>Cancel</button>
+                <button
+                  type="button"
+                  disabled={!editDraft.trim()}
+                  onClick={() => {
+                    void onChange(actions.map((item, i) => i === index ? { ...item, text: editDraft.trim() } : item))
+                    setEditingIndex(null)
+                  }}
+                >Save</button>
+              </div>
+            </div>
+          ) : (
+            <div className="action-note-body">
+              <p>{action.text}</p>
+              <div>
+                <button type="button" onClick={() => { setEditDraft(action.text); setEditingIndex(index) }}>Edit</button>
+                <button type="button" onClick={() => void onChange(actions.filter((_, i) => i !== index))}>Remove</button>
+              </div>
+            </div>
+          )}
+        </details>
+      ))}
+      {isAdding ? (
+        <div className="action-form">
+          <textarea
+            rows={3}
+            autoFocus
+            value={draft}
+            placeholder="Describe the action (e.g. Becky glances at her phone)…"
+            onChange={(event) => setDraft(event.target.value)}
+          />
+          <div>
+            <button type="button" onClick={() => { setIsAdding(false); setDraft('') }}>Cancel</button>
+            <button
+              type="button"
+              disabled={!draft.trim()}
+              onClick={() => {
+                void onChange([...actions, { afterCueId: anchorId, text: draft.trim() }])
+                setIsAdding(false)
+                setDraft('')
+              }}
+            >Save action</button>
+          </div>
+        </div>
+      ) : (
+        <button type="button" className="action-add-button" onClick={() => setIsAdding(true)}>
+          <i /><span>+ Action</span><i />
+        </button>
+      )}
+    </div>
+  )
+}
+
 function TimelineView({
   scenes,
   allScenes,
@@ -197,16 +282,13 @@ function TimelineView({
   runtimeLabel,
   emptyMessage,
   speakers,
-  selectedId,
-  onSelect,
-  activeSpeaker,
-  onSpeakerChange,
   onEditDialogue,
   onDeleteDialogue,
   onReorderDialogue,
   onCreateOverlapGroup,
   onEditOverlapGroup,
   onUngroupOverlapGroup,
+  onSaveActions,
 }: {
   scenes: SceneView[]
   allScenes: SceneView[]
@@ -214,17 +296,18 @@ function TimelineView({
   runtimeLabel: string
   emptyMessage?: string
   speakers: string[]
-  selectedId: string
-  onSelect: (id: string) => void
-  activeSpeaker: string
-  onSpeakerChange: (speaker: string) => void
   onEditDialogue: (scene: SceneView, cue?: DialogueCueRecord) => void
   onDeleteDialogue: (scene: SceneView, cue: DialogueCueRecord) => void
   onReorderDialogue: (scene: SceneView, sourceCueId: string, targetCueId: string, insertAfter: boolean) => void
   onCreateOverlapGroup: (scene: SceneView, sourceCueId: string, targetCueId: string) => void
   onEditOverlapGroup: (scene: SceneView, groupId: string) => void
   onUngroupOverlapGroup: (scene: SceneView, groupId: string) => void
+  onSaveActions: (scene: SceneView, actions: SceneAction[]) => void | Promise<void>
 }) {
+  const selectedId = useWorkspaceStore((state) => state.selectedId) || allScenes[0]?.id || ''
+  const onSelect = useWorkspaceStore((state) => state.setSelectedId)
+  const activeSpeaker = useWorkspaceStore((state) => state.activeSpeaker)
+  const onSpeakerChange = useWorkspaceStore((state) => state.setActiveSpeaker)
   const [draggedCueId, setDraggedCueId] = useState('')
   const [dropTarget, setDropTarget] = useState<{ cueId: string; placement: 'before' | 'after' | 'group' } | null>(null)
   const visibleScenes = scenes.filter(
@@ -332,6 +415,22 @@ function TimelineView({
             if (groupId && lastRun?.groupId === groupId) lastRun.cues.push(cue)
             else runs.push({ groupId, cues: [cue] })
           }
+          const cueIds = new Set(orderedSceneCues.map((cue) => cue.id))
+          const lastCueId = orderedSceneCues[orderedSceneCues.length - 1]?.id ?? null
+          const sceneActions = scene.actions ?? []
+          const anchorOf = (action: SceneAction) =>
+            action.afterCueId && !cueIds.has(action.afterCueId) ? lastCueId : action.afterCueId
+          const renderActionSlot = (anchorId: string | null) => {
+            const inSlot = (action: SceneAction) => anchorOf(action) === anchorId
+            return (
+              <ActionSlot
+                key={`action-slot-${anchorId ?? 'start'}`}
+                anchorId={anchorId}
+                actions={sceneActions.filter(inSlot)}
+                onChange={(next) => onSaveActions(scene, [...sceneActions.filter((action) => !inSlot(action)), ...next])}
+              />
+            )
+          }
           const renderCueMessage = (cue: DialogueCueRecord, previousCue?: DialogueCueRecord) => (
             <div
               className={[
@@ -392,7 +491,20 @@ function TimelineView({
                   </div>
                 )}
                 <div className={previousCue ? 'dialogue-overlap-current' : ''}>
-                  <div className="dialogue-meta"><strong>{cue.speaker}</strong></div>
+                  <div className="dialogue-meta">
+                    <strong>{cue.speaker}</strong>
+                    {cue.extension && <span className="dialogue-extension">({cue.extension})</span>}
+                  </div>
+                  {cue.delivery && (
+                    <button
+                      type="button"
+                      className="dialogue-parenthetical"
+                      title="Edit parenthetical"
+                      onClick={() => onEditDialogue(scene, cue)}
+                    >
+                      ({cue.delivery})
+                    </button>
+                  )}
                   <p>{cue.line}</p>
                   {cue.audioUrl && (
                     <audio controls preload="none" src={cue.audioUrl} aria-label={`Audio sample for ${cue.speaker}`}>
@@ -493,13 +605,15 @@ function TimelineView({
                       setDropTarget(null)
                     }}
                   >
+                    {activeSpeaker === 'ALL' && renderActionSlot(null)}
                     {runs.map((run) => {
+                      const slot = activeSpeaker === 'ALL' ? renderActionSlot(run.cues[run.cues.length - 1].id) : null
                       if (run.groupId && run.cues.length > 1) {
                         const groupId = run.groupId
                         return (
+                          <Fragment key={groupId}>
                           <section
                             className="argument-group"
-                            key={groupId}
                             role="group"
                             aria-label={`Overlapping argument: ${run.cues.map((cue) => cue.speaker).join(', ')}`}
                           >
@@ -519,17 +633,22 @@ function TimelineView({
                               {run.cues.map((cue, index) => renderCueMessage(cue, index > 0 ? run.cues[index - 1] : undefined))}
                             </div>
                           </section>
+                          {slot}
+                          </Fragment>
                         )
                       }
-                      return run.cues.map((cue) => renderCueMessage(cue))
+                      return <Fragment key={run.cues[0].id}>{run.cues.map((cue) => renderCueMessage(cue))}{slot}</Fragment>
                     })}
                   </div>
                 ) : (
-                  <p className="no-dialogue">
-                    {activeSpeaker === 'ALL'
-                      ? 'No scripted dialogue in this scene.'
-                      : `No dialogue for ${activeSpeaker} in this scene.`}
-                  </p>
+                  <>
+                    <p className="no-dialogue">
+                      {activeSpeaker === 'ALL'
+                        ? 'No scripted dialogue in this scene.'
+                        : `No dialogue for ${activeSpeaker} in this scene.`}
+                    </p>
+                    {activeSpeaker === 'ALL' && renderActionSlot(null)}
+                  </>
                 )}
                 {activeSpeaker === 'ALL' && (
                   <button className="add-dialogue-button" onClick={() => onEditDialogue(scene)}>
@@ -553,13 +672,34 @@ function TimelineView({
 }
 
 function App({ user }: { user: { name: string; email: string } }) {
-  const [scripts, setScripts] = useState<ScriptSummary[]>([])
-  const [script, setScript] = useState<ScriptRecord | null>(null)
   const [route, setRoute] = useState(() => parseProjectRoute(window.location.pathname))
   const routeRef = useRef(route)
-  const [characters, setCharacters] = useState<CharacterRecord[]>([])
-  const [isLoadingCharacters, setIsLoadingCharacters] = useState(Boolean(route.projectId))
-  const [charactersLoadError, setCharactersLoadError] = useState('')
+  const pendingPatches = useRef(new Map<string, Partial<SceneRecord>>())
+  const pendingScriptPatches = useRef(new Map<string, Partial<Pick<ScriptRecord, 'title' | 'logline' | 'runtimeSeconds'>>>())
+  const savingScriptPatches = useRef(new Map<string, Partial<Pick<ScriptRecord, 'title' | 'logline' | 'runtimeSeconds'>>>())
+  const queryClient = useQueryClient()
+  const scriptsQuery = useScripts()
+  const { data: aiSettings } = useAiSettings()
+  const scriptQuery = useScript(route.projectId, route.episodeId, () => {
+    const saving = savingScriptPatches.current.get(route.projectId)
+    const pending = pendingScriptPatches.current.get(route.projectId)
+    return saving || pending ? { ...saving, ...pending } : undefined
+  })
+  const charactersQuery = useCharacters(route.projectId, route.episodeId)
+  const wardrobeData = useWardrobe(route.projectId).data
+  const scripts = scriptsQuery.data ?? []
+  const script = scriptQuery.data ?? null
+  const characters = charactersQuery.data ?? []
+  const setScripts = (update: SetStateAction<ScriptSummary[]>) => {
+    queryClient.setQueryData<ScriptSummary[]>(scriptKeys.all, (current = []) =>
+      typeof update === 'function' ? update(current) : update)
+  }
+  const setScript = (update: SetStateAction<ScriptRecord | null>) => {
+    queryClient.setQueryData<ScriptRecord>(scriptKeys.detail(route.projectId, route.episodeId), (current) => {
+      const next = typeof update === 'function' ? update(current ?? null) : update
+      return next ?? undefined
+    })
+  }
   const [showCreateProject, setShowCreateProject] = useState(false)
   const [showCreateEpisode, setShowCreateEpisode] = useState(false)
   const [showCreateScene, setShowCreateScene] = useState(false)
@@ -585,19 +725,41 @@ function App({ user }: { user: { name: string; email: string } }) {
   const [createProjectError, setCreateProjectError] = useState('')
   const [createEpisodeError, setCreateEpisodeError] = useState('')
   const [createSceneError, setCreateSceneError] = useState('')
-  const [selectedId, setSelectedId] = useState('')
+  const selectedId = useWorkspaceStore((state) => state.selectedId)
+  const setSelectedId = useWorkspaceStore((state) => state.setSelectedId)
   const [activeAct, setActiveAct] = useState('ALL SCENES')
   const [search, setSearch] = useState('')
   const [newProp, setNewProp] = useState('')
-  const [view, setView] = useState<'grid' | 'list' | 'timeline' | 'characters'>(() => route.page === 'characters' ? 'characters' : 'grid')
-  const [activeSpeaker, setActiveSpeaker] = useState('ALL')
-  const [saveMessage, setSaveMessage] = useState('Connecting to script database…')
+  const [newElementText, setNewElementText] = useState('')
+  const [newElementType, setNewElementType] = useState<SceneElement['type']>('subheader')
+  const [showImport, setShowImport] = useState(false)
+  const [showAssistant, setShowAssistant] = useState(false)
+  const [importText, setImportText] = useState('')
+  const [isImporting, setIsImporting] = useState(false)
+  const [importTitle, setImportTitle] = useState('')
+  const [importType, setImportType] = useState<ProjectType>('movie')
+  const [importSubtitle, setImportSubtitle] = useState('')
+  const [importError, setImportError] = useState('')
+  const [aiScenes, setAiScenes] = useState<ParsedScene[] | null>(null)
+  const [isAiParsing, setIsAiParsing] = useState(false)
+  const localPreview = useMemo<ParsedScene[]>(() => (showImport ? parseScreenplay(importText) : []), [showImport, importText])
+  const importPreview = aiScenes ?? localPreview
+  const changeImportText = (value: string) => {
+    setImportText(value)
+    setAiScenes(null)
+  }
+  const [view, setView] = useState<'grid' | 'list' | 'timeline' | 'characters' | 'wardrobe'>(() => route.page === 'characters' ? 'characters' : 'grid')
+  const isCharacterOrWardrobeView = view === 'characters' || view === 'wardrobe'
+  const [statusMessage, setSaveMessage] = useState('')
   const [hasPendingChanges, setHasPendingChanges] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
-  const [loadError, setLoadError] = useState('')
-  const [isLoading, setIsLoading] = useState(true)
-  const pendingPatches = useRef(new Map<string, Partial<SceneRecord>>())
-  const pendingScriptPatches = useRef(new Map<string, Partial<Pick<ScriptRecord, 'title' | 'logline' | 'runtimeSeconds'>>>())
+  const [actionError, setLoadError] = useState('')
+  const loadError = actionError || scriptQuery.error?.message || scriptsQuery.error?.message || ''
+  const isLoading = scriptsQuery.isPending || (Boolean(route.projectId) && scriptQuery.isPending)
+  const saveMessage = statusMessage || (loadError ? 'Could not connect to database'
+    : isLoading ? 'Connecting to script database…'
+      : hasPendingChanges ? 'Unsaved changes'
+        : script ? 'Loaded from database' : scripts.length === 0 ? 'Create a script to get started' : 'Loaded from database')
   const selectedScriptId = route.projectId
   const routeProjectType = scripts.find((item) => item.id === route.projectId)?.projectType
   const isDramaRoute = (script?.projectType ?? routeProjectType) === 'drama'
@@ -619,13 +781,10 @@ function App({ user }: { user: { name: string; email: string } }) {
     setView(nextRoute.page === 'characters' ? 'characters' : 'grid')
     setIsProfileMenuOpen(false)
     if (currentRoute.projectId === nextRoute.projectId && currentRoute.episodeId === nextRoute.episodeId) return
-    setScript(null)
-    setCharacters([])
-    setIsLoadingCharacters(Boolean(nextRoute.projectId))
-    setCharactersLoadError('')
+    setSaveMessage('')
+    setLoadError('')
     setShowCharacterBoard(false)
     setCharacterBoardSceneId('')
-    setIsLoading(Boolean(nextRoute.projectId))
     setSelectedId('')
     setActiveAct('ALL SCENES')
     setSearch('')
@@ -647,20 +806,17 @@ function App({ user }: { user: { name: string; email: string } }) {
       setView(nextRoute.page === 'characters' ? 'characters' : 'grid')
       setIsProfileMenuOpen(false)
       if (currentRoute.projectId === nextRoute.projectId && currentRoute.episodeId === nextRoute.episodeId) return
-      setScript(null)
-      setCharacters([])
-      setIsLoadingCharacters(Boolean(nextRoute.projectId))
-      setCharactersLoadError('')
+      setSaveMessage('')
+      setLoadError('')
       setShowCharacterBoard(false)
       setCharacterBoardSceneId('')
-      setIsLoading(Boolean(nextRoute.projectId))
       setSelectedId('')
       setActiveAct('ALL SCENES')
       setSearch('')
     }
     window.addEventListener('popstate', syncRoute)
     return () => window.removeEventListener('popstate', syncRoute)
-  }, [])
+  }, [setSelectedId])
 
   const signOut = async () => {
     try {
@@ -670,71 +826,6 @@ function App({ user }: { user: { name: string; email: string } }) {
       setSaveMessage(error instanceof Error ? `Could not sign out: ${error.message}` : 'Could not sign out.')
     }
   }
-
-  useEffect(() => {
-    let cancelled = false
-    request<ScriptSummary[]>('/api/scripts')
-      .then((result) => {
-        if (cancelled) return
-        setScripts(result)
-        setLoadError('')
-        if (result.length === 0) setSaveMessage('Create a script to get started')
-      })
-      .catch((error: unknown) => {
-        if (cancelled) return
-        setLoadError(error instanceof Error ? error.message : 'Scripts could not be loaded.')
-        setSaveMessage('Could not connect to database')
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoading(false)
-      })
-    return () => { cancelled = true }
-  }, [request])
-
-  useEffect(() => {
-    if (!selectedScriptId) return
-
-    let cancelled = false
-    const episodeQuery = route.episodeId ? `?episodeId=${encodeURIComponent(route.episodeId)}` : ''
-    request<ScriptRecord>(`/api/scripts/${selectedScriptId}${episodeQuery}`)
-      .then((loaded) => {
-        if (cancelled) return
-        setScript(loaded)
-        setSelectedId(loaded.acts.flatMap((act) => act.scenes)[0]?.id ?? '')
-        setActiveAct('ALL SCENES')
-        setLoadError('')
-        setSaveMessage('Loaded from database')
-      })
-      .catch((error: unknown) => {
-        if (cancelled) return
-        setLoadError(error instanceof Error ? error.message : 'Script could not be loaded.')
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoading(false)
-      })
-    return () => { cancelled = true }
-  }, [request, selectedScriptId, route.episodeId])
-
-  useEffect(() => {
-    if (!selectedScriptId) return
-    let cancelled = false
-    const query = new URLSearchParams({ scriptId: selectedScriptId })
-    if (route.episodeId) query.set('episodeId', route.episodeId)
-    request<CharacterRecord[]>(`/api/characters?${query}`)
-      .then((result) => {
-        if (cancelled) return
-        setCharacters(result)
-        setCharactersLoadError('')
-      })
-      .catch((error: unknown) => {
-        if (cancelled) return
-        setCharactersLoadError(error instanceof Error ? error.message : 'Characters could not be loaded.')
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoadingCharacters(false)
-      })
-    return () => { cancelled = true }
-  }, [request, route.episodeId, selectedScriptId])
 
   useEffect(() => {
     if (!showCreateProject && !showCreateEpisode && !showCreateScene && !isCharacterBoardOpen) return
@@ -800,6 +891,11 @@ function App({ user }: { user: { name: string; email: string } }) {
     [scenes],
   )
   const selectedScene = scenes.find((scene) => scene.id === selectedId) ?? scenes[0]
+  const countScene = isCharacterOrWardrobeView ? scenes.find((scene) => scene.id === selectedId) : undefined
+  const characterCount = countScene ? getSceneCharacters(countScene, characters).length : characters.length
+  const wardrobeItemCount = countScene
+    ? getSceneWardrobeIds(wardrobeData, countScene.id).size
+    : wardrobeData?.items.length ?? 0
   const isDramaProject = script?.projectType === 'drama'
   const isDramaEpisodeView = isDramaRoute && Boolean(route.episodeId)
   const currentEpisode = script?.episodes.find((episode) => episode.id === route.episodeId)
@@ -820,7 +916,119 @@ function App({ user }: { user: { name: string; email: string } }) {
     })
   }, [activeAct, scenes, search])
 
-  const updateScene = (id: string, patch: Partial<Omit<SceneRecord, 'id' | 'actId' | 'dialogueCues'>>) => {
+  const saveSceneElements = async (sceneId: string, elements: SceneElement[]) => {
+    try {
+      const saved = await request<SceneElement[]>(`/api/scene-elements?sceneId=${encodeURIComponent(sceneId)}`, {
+        method: 'PUT',
+        body: JSON.stringify(elements.map(({ type, text }) => ({ type, text }))),
+      })
+      setScript((current) => current ? {
+        ...current,
+        acts: current.acts.map((act) => ({
+          ...act,
+          scenes: act.scenes.map((scene) => scene.id === sceneId ? { ...scene, elements: saved } : scene),
+        })),
+      } : current)
+    } catch (error) {
+      setSaveMessage(error instanceof Error ? `Could not save elements: ${error.message}` : 'Could not save elements.')
+    }
+  }
+
+  const saveSceneActions = async (scene: SceneView, actions: SceneAction[]) => {
+    try {
+      const saved = await request<SceneAction[]>(`/api/scene-actions?sceneId=${encodeURIComponent(scene.id)}`, {
+        method: 'PUT',
+        body: JSON.stringify(actions.map(({ afterCueId, text }) => ({ afterCueId, text }))),
+      })
+      setScript((current) => current ? {
+        ...current,
+        acts: current.acts.map((act) => ({
+          ...act,
+          scenes: act.scenes.map((item) => item.id === scene.id ? { ...item, actions: saved } : item),
+        })),
+      } : current)
+    } catch (error) {
+      setSaveMessage(error instanceof Error ? `Could not save action: ${error.message}` : 'Could not save action.')
+    }
+  }
+
+  const openImport = () => {
+    setImportError('')
+    setImportTitle('')
+    setImportType('movie')
+    setImportSubtitle('')
+    setShowImport(true)
+  }
+
+  const importScreenplay = async () => {
+    if (importPreview.length === 0 || isImporting) return
+    const needsEpisode = isDramaBoard || (!route.projectId && importType === 'drama')
+    if (isDramaBoard ? !script : !importTitle.trim()) return
+    if (needsEpisode && !importSubtitle.trim()) return
+    setIsImporting(true)
+    setImportError('')
+    let createdScript: ScriptSummary | undefined
+    let createdEpisode: EpisodeRecord | undefined
+    try {
+      let scriptId = script?.id ?? ''
+      if (!isDramaBoard) {
+        createdScript = await request<ScriptSummary>('/api/scripts', {
+          method: 'POST',
+          body: JSON.stringify({ title: importTitle.trim(), projectType: importType }),
+        })
+        scriptId = createdScript.id
+      }
+      if (needsEpisode) {
+        createdEpisode = await request<EpisodeRecord>(`/api/episodes?scriptId=${scriptId}`, {
+          method: 'POST',
+          body: JSON.stringify({ subtitle: importSubtitle.trim() }),
+        })
+      }
+      await request<ScriptRecord>('/api/script-import', {
+        method: 'POST',
+        body: JSON.stringify({
+          scriptId,
+          ...(createdEpisode ? { episodeId: createdEpisode.id } : {}),
+          scenes: importPreview,
+        }),
+      })
+      await queryClient.invalidateQueries({ queryKey: scriptKeys.details(scriptId) })
+      void queryClient.invalidateQueries({ queryKey: characterKeys.project(scriptId) })
+      const count = importPreview.length
+      if (createdScript) setScripts((current) => [createdScript as ScriptSummary, ...current])
+      setShowImport(false)
+      changeImportText('')
+      setView(importType === 'drama' || isDramaBoard ? 'grid' : 'timeline')
+      navigateTo(projectPath(scriptId, createdEpisode?.id))
+      setSaveMessage(`Imported ${count} scenes`)
+    } catch (error) {
+      if (createdScript) await request(`/api/scripts/${createdScript.id}`, { method: 'DELETE' }).catch(() => undefined)
+      else if (createdEpisode) await request(`/api/episodes/${createdEpisode.id}`, { method: 'DELETE' }).catch(() => undefined)
+      setImportError(error instanceof Error ? error.message : 'Could not import the script.')
+    } finally {
+      setIsImporting(false)
+    }
+  }
+
+  const parseWithAi = async () => {
+    if (!importText.trim() || isAiParsing) return
+    setIsAiParsing(true)
+    setImportError('')
+    try {
+      const result = await request<{ scenes: ParsedScene[] }>('/api/script-parse', {
+        method: 'POST',
+        body: JSON.stringify({ text: importText }),
+      })
+      setAiScenes(result.scenes)
+    } catch (error) {
+      setAiScenes(null)
+      setImportError(`${error instanceof Error ? error.message : 'AI parsing failed.'} Using the built-in parser instead.`)
+    } finally {
+      setIsAiParsing(false)
+    }
+  }
+
+  const updateScene = (id: string, patch: Partial<Omit<SceneRecord, 'id' | 'actId' | 'dialogueCues' | 'elements' | 'actions'>>) => {
     if (!script) return
     const orderedScenes = script.acts
       .flatMap((act) => act.scenes.map((scene) => ({ act, scene })))
@@ -869,7 +1077,8 @@ function App({ user }: { user: { name: string; email: string } }) {
 
   const updateScript = (patch: Partial<Pick<ScriptRecord, 'title' | 'logline' | 'runtimeSeconds'>>) => {
     if (!script) return
-    setScript((current) => current ? { ...current, ...patch } : current)
+    queryClient.setQueriesData<ScriptRecord>({ queryKey: scriptKeys.details(script.id) },
+      (current) => current ? { ...current, ...patch } : current)
     setScripts((current) => current.map((item) => item.id === script.id ? { ...item, ...patch } : item))
     pendingScriptPatches.current.set(script.id, {
       ...pendingScriptPatches.current.get(script.id),
@@ -885,6 +1094,7 @@ function App({ user }: { user: { name: string; email: string } }) {
     const scriptChanges = Array.from(pendingScriptPatches.current.entries())
     if (sceneChanges.length === 0 && scriptChanges.length === 0) return
 
+    savingScriptPatches.current = new Map(scriptChanges)
     pendingPatches.current.clear()
     pendingScriptPatches.current.clear()
     setIsSaving(true)
@@ -911,6 +1121,7 @@ function App({ user }: { user: { name: string; email: string } }) {
       }
       setSaveMessage(error instanceof Error ? `Save failed: ${error.message}` : 'Save failed.')
     } finally {
+      savingScriptPatches.current.clear()
       const hasPending = pendingPatches.current.size > 0
         || pendingScriptPatches.current.size > 0
       setHasPendingChanges(hasPending)
@@ -948,6 +1159,12 @@ function App({ user }: { user: { name: string; email: string } }) {
   const openCharacterPage = () => {
     if (!script) return
     navigateTo(characterBoardPath(script.id, route.episodeId || undefined))
+  }
+
+  const openWardrobePage = () => {
+    if (!script) return
+    if (route.page === 'characters') navigateTo(projectPath(script.id, route.episodeId || undefined))
+    setView('wardrobe')
   }
 
   const updateSceneCharacterIds = (sceneId: string, characterIds: string[]) => {
@@ -1080,6 +1297,8 @@ function App({ user }: { user: { name: string; email: string } }) {
         method: 'POST',
         body: JSON.stringify({ subtitle: newEpisodeSubtitle.trim() }),
       })
+      queryClient.setQueriesData<ScriptRecord>({ queryKey: scriptKeys.details(script.id) },
+        (current) => current ? { ...current, episodes: [...current.episodes, created] } : current)
       setShowCreateEpisode(false)
       setSaveMessage('Episode created')
       navigateTo(projectPath(script.id, created.id))
@@ -1097,6 +1316,8 @@ function App({ user }: { user: { name: string; email: string } }) {
     try {
       await request(`/api/scripts/${id}`, { method: 'DELETE' })
       setScripts((current) => current.filter((item) => item.id !== id))
+      queryClient.removeQueries({ queryKey: scriptKeys.details(id) })
+      queryClient.removeQueries({ queryKey: characterKeys.project(id) })
       setLoadError('')
     } catch (error) {
       setLoadError(error instanceof Error ? `Could not delete project: ${error.message}` : 'Could not delete project.')
@@ -1108,11 +1329,14 @@ function App({ user }: { user: { name: string; email: string } }) {
     if (!window.confirm(`Permanently delete "${episodeName}" and all of its acts, scenes, and dialogue?`)) return
     try {
       await request(`/api/episodes/${episode.id}`, { method: 'DELETE' })
-      setScript((current) => current && ({
-        ...current,
-        episodes: current.episodes.filter((item) => item.id !== episode.id),
-      }))
-      setCharacters((current) => current.filter((character) => character.episodeId !== episode.id))
+      queryClient.setQueriesData<ScriptRecord>({ queryKey: scriptKeys.details(episode.scriptId) },
+        (current) => current && ({
+          ...current,
+          episodes: current.episodes.filter((item) => item.id !== episode.id),
+        }))
+      queryClient.removeQueries({ queryKey: scriptKeys.detail(episode.scriptId, episode.id), exact: true })
+      queryClient.removeQueries({ queryKey: characterKeys.list(episode.scriptId, episode.id), exact: true })
+      void queryClient.invalidateQueries({ queryKey: characterKeys.project(episode.scriptId) })
       setLoadError('')
       setSaveMessage('Episode deleted')
     } catch (error) {
@@ -1422,9 +1646,13 @@ function App({ user }: { user: { name: string; email: string } }) {
           {filteredScenes.map((scene) => (
             <button
               key={scene.id}
-              className={`scene-nav-item ${scene.id === selectedScene?.id ? 'selected' : ''}`}
+              className={`scene-nav-item ${scene.id === (isCharacterOrWardrobeView ? selectedId : selectedScene?.id) ? 'selected' : ''}`}
               onClick={() => {
-                setStoryboardView('grid')
+                if (isCharacterOrWardrobeView && scene.id === selectedId) {
+                  setSelectedId('')
+                  return
+                }
+                if (!isCharacterOrWardrobeView) setStoryboardView('grid')
                 setSelectedId(scene.id)
               }}
             >
@@ -1475,6 +1703,20 @@ function App({ user }: { user: { name: string; email: string } }) {
                 </>}
           </div>
           <div className="topbar-actions">
+            {!isStandalonePage && aiSettings?.verified && <button
+                className="button button-outline"
+                disabled={!showProjects && !script}
+                onClick={() => setShowAssistant((open) => !open)}
+              >
+                <Icon name="spark" size={16} /> Assistant
+              </button>}
+            {showProjects && !isStandalonePage && <button
+                className="button button-outline"
+                disabled={Boolean(route.projectId) && !script}
+                onClick={openImport}
+              >
+                <Icon name="plus" size={16} /> Import script
+              </button>}
             {!showProjects && !isStandalonePage && <button
                 className="button button-outline"
                 disabled={!script}
@@ -1536,7 +1778,11 @@ function App({ user }: { user: { name: string; email: string } }) {
         </header>
 
         {isStandalonePage ? (
-          <div className="workspace-scroll" />
+          <div className="workspace-scroll">
+            {route.page === 'settings' && (
+              <SettingsPage tab={route.settingsTab ?? 'general'} user={user} onNavigate={navigateTo} />
+            )}
+          </div>
         ) : showProjects ? (
           <div className="workspace-scroll projects-scroll">
             {route.projectId && isDramaRoute && !route.episodeId ? (
@@ -1662,13 +1908,17 @@ function App({ user }: { user: { name: string; email: string } }) {
               <div className="eyebrow"><span className="eyebrow-line" /> VISUAL DEVELOPMENT <span className="eyebrow-line" /></div>
               <h1>{view === 'characters'
                 ? 'Character'
-                : isDramaEpisodeView
+                : view === 'wardrobe'
+                  ? 'Wardrobe'
+                  : isDramaEpisodeView
                   ? currentEpisode?.title ?? 'Episode'
                   : script?.projectType === 'reel' ? 'Reel' : 'Movie'} <span>Board</span></h1>
               <p className="page-subtitle">
                 {view === 'characters'
                   ? `Character details for ${isDramaEpisodeView ? currentEpisode?.title ?? 'this episode' : script?.title ?? 'this project'}.`
-                  : isDramaEpisodeView
+                  : view === 'wardrobe'
+                    ? `Costumes and wardrobe for ${isDramaEpisodeView ? currentEpisode?.title ?? 'this episode' : script?.title ?? 'this project'}.`
+                    : isDramaEpisodeView
                     ? `${currentEpisode?.subtitle ? `${currentEpisode.subtitle} · ` : ''}Acts and scenes for this ${formatTime(script?.runtimeSeconds ?? 3600)} episode.`
                     : 'Shape the world, one frame and one thoughtful detail at a time.'}
               </p>
@@ -1748,12 +1998,23 @@ function App({ user }: { user: { name: string; email: string } }) {
             <div className="stat-divider" />
             <button
               type="button"
+              className={`stat-block stat-block-button ${view === 'wardrobe' ? 'stat-block-button-active' : ''}`}
+              aria-label={`Show wardrobe with ${wardrobeItemCount} items`}
+              aria-pressed={view === 'wardrobe'}
+              onClick={openWardrobePage}
+            >
+              <span className="stat-number">{wardrobeItemCount.toString().padStart(2, '0')}</span>
+              <span className="stat-label">WARDROBE</span>
+            </button>
+            <div className="stat-divider" />
+            <button
+              type="button"
               className={`stat-block stat-block-button ${view === 'characters' ? 'stat-block-button-active' : ''}`}
-              aria-label={`Show character list with ${characters.length} characters`}
+              aria-label={`Show character list with ${characterCount} characters`}
               aria-pressed={view === 'characters'}
               onClick={openCharacterPage}
             >
-              <span className="stat-number">{characters.length.toString().padStart(2, '0')}</span>
+              <span className="stat-number">{characterCount.toString().padStart(2, '0')}</span>
               <span className="stat-label">CHARACTERS</span>
             </button>
             <div className="view-switch" role="group" aria-label="Storyboard layout">
@@ -1763,14 +2024,13 @@ function App({ user }: { user: { name: string; email: string } }) {
             </div>
           </section>
 
-          {view === 'characters' && script ? (
+          {view === 'wardrobe' && script ? (
+            <WardrobePage script={script} />
+          ) : view === 'characters' && script ? (
             <CharacterListPage
               script={script}
               episodeId={route.episodeId || undefined}
-              characters={characters}
-              isLoading={isLoadingCharacters}
-              loadError={charactersLoadError}
-              onCharacterUpdated={(updated) => setCharacters((current) => current.map((character) => character.id === updated.id ? updated : character))}
+              onOpenWardrobe={openWardrobePage}
             />
           ) : <>
           <div className="board-toolbar">
@@ -1801,16 +2061,13 @@ function App({ user }: { user: { name: string; email: string } }) {
               runtimeSeconds={script?.runtimeSeconds ?? 7200}
               runtimeLabel={isDramaEpisodeView ? 'EPISODE RUNTIME' : 'FEATURE RUNTIME'}
               speakers={speakers}
-              selectedId={selectedScene?.id ?? ''}
-              onSelect={setSelectedId}
-              activeSpeaker={activeSpeaker}
-              onSpeakerChange={setActiveSpeaker}
               onEditDialogue={editDialogue}
               onDeleteDialogue={removeDialogue}
               onReorderDialogue={reorderDialogue}
               onCreateOverlapGroup={createArgumentOverlap}
               onEditOverlapGroup={editArgumentOverlap}
               onUngroupOverlapGroup={ungroupArgument}
+              onSaveActions={saveSceneActions}
             />
           ) : (
           <section className={`scene-board ${view === 'list' ? 'scene-board-list' : ''}`}>
@@ -1869,7 +2126,7 @@ function App({ user }: { user: { name: string; email: string } }) {
         )}
       </main>
 
-      {!showProjects && !isStandalonePage && view !== 'characters' && selectedScene && (
+      {!showProjects && !isStandalonePage && !isCharacterOrWardrobeView && selectedScene && (
         <aside className="inspector">
           <div className="inspector-header">
             <div>
@@ -1964,14 +2221,114 @@ function App({ user }: { user: { name: string; email: string } }) {
             />
           </label>
 
+          <div className="scene-heading-grid">
+            <label className="field-label">
+              INT / EXT
+              <select
+                value={selectedScene.setting ?? ''}
+                onChange={(event) => updateScene(selectedScene.id, { setting: event.target.value })}
+              >
+                <option value="">—</option>
+                {['INT.', 'EXT.', 'INT./EXT.', 'EXT./INT.', 'EST.'].map((option) => <option key={option} value={option}>{option}</option>)}
+              </select>
+            </label>
+            <label className="field-label">
+              TIME OF DAY
+              <input
+                value={selectedScene.timeOfDay ?? ''}
+                maxLength={60}
+                placeholder="DAY, NIGHT..."
+                onChange={(event) => updateScene(selectedScene.id, { timeOfDay: event.target.value })}
+              />
+            </label>
+          </div>
+
+          <div className="scene-heading-grid two">
+            <label className="field-label">
+              TRANSITION IN
+              <input
+                value={selectedScene.transitionIn ?? ''}
+                maxLength={60}
+                placeholder="FADE IN:"
+                onChange={(event) => updateScene(selectedScene.id, { transitionIn: event.target.value })}
+              />
+            </label>
+            <label className="field-label">
+              TRANSITION OUT
+              <input
+                value={selectedScene.transitionOut ?? ''}
+                maxLength={60}
+                placeholder="CUT TO:"
+                onChange={(event) => updateScene(selectedScene.id, { transitionOut: event.target.value })}
+              />
+            </label>
+          </div>
+
           <label className="field-label">
-            SCENE BEAT
+            ACTION
             <textarea
-              rows={3}
+              rows={6}
               value={selectedScene.action}
+              placeholder="Describe what we see and hear..."
               onChange={(event) => updateScene(selectedScene.id, { action: event.target.value })}
             />
           </label>
+
+          <div className="field-label">
+            <div className="field-title-row">
+              <span>SUBHEADERS, SHOTS & INTERCUTS</span>
+              <span className="prop-count">{(selectedScene.elements ?? []).length}</span>
+            </div>
+            <div className="scene-element-list">
+              {(selectedScene.elements ?? []).map((element, elementIndex, list) => (
+                <div className="scene-element-row" key={element.id ?? elementIndex}>
+                  <select
+                    value={element.type}
+                    aria-label="Element type"
+                    onChange={(event) => void saveSceneElements(selectedScene.id, list.map((item, i) => i === elementIndex
+                      ? { ...item, type: event.target.value as SceneElement['type'] } : item))}
+                  >
+                    <option value="subheader">Subheader</option>
+                    <option value="shot">Shot</option>
+                    <option value="intercut">Intercut</option>
+                  </select>
+                  <input
+                    defaultValue={element.text}
+                    maxLength={300}
+                    aria-label="Element text"
+                    onBlur={(event) => {
+                      const text = event.target.value.trim()
+                      if (text && text !== element.text) {
+                        void saveSceneElements(selectedScene.id, list.map((item, i) => i === elementIndex ? { ...item, text } : item))
+                      }
+                    }}
+                  />
+                  <button type="button" aria-label="Remove element"
+                    onClick={() => void saveSceneElements(selectedScene.id, list.filter((_, i) => i !== elementIndex))}>
+                    <Icon name="close" size={12} />
+                  </button>
+                </div>
+              ))}
+            </div>
+            <form
+              className="add-prop-form"
+              onSubmit={(event) => {
+                event.preventDefault()
+                const text = newElementText.trim()
+                if (!text) return
+                void saveSceneElements(selectedScene.id, [...(selectedScene.elements ?? []), { type: newElementType, text }])
+                setNewElementText('')
+              }}
+            >
+              <select value={newElementType} aria-label="New element type" onChange={(event) => setNewElementType(event.target.value as SceneElement['type'])}>
+                <option value="subheader">Subheader</option>
+                <option value="shot">Shot</option>
+                <option value="intercut">Intercut</option>
+              </select>
+              <input value={newElementText} onChange={(event) => setNewElementText(event.target.value)} placeholder="e.g. Hallway, Filbert's POV..." aria-label="New element text" />
+              <button type="submit" disabled={!newElementText.trim()} aria-label="Add element"><Icon name="plus" size={17} /></button>
+            </form>
+          </div>
 
           <div className="field-label props-label">
             <div className="field-title-row">
@@ -2185,6 +2542,106 @@ function App({ user }: { user: { name: string; email: string } }) {
           </section>
         </div>
       )}
+      {showAssistant && aiSettings?.verified && !isStandalonePage && (showProjects ? (
+        <AssistantPanel key="workspace" onClose={() => setShowAssistant(false)} />
+      ) : script && (
+        <AssistantPanel
+          key={script.id}
+          scriptId={script.id}
+          sceneId={selectedScene?.id}
+          sceneTitle={selectedScene?.title}
+          onClose={() => setShowAssistant(false)}
+          onUseLogline={(text) => updateScript({ logline: text })}
+          onSetSceneAction={selectedScene ? (text, mode) => updateScene(selectedScene.id, {
+            action: mode === 'append' && selectedScene.action.trim() ? `${selectedScene.action.trimEnd()}\n\n${text}` : text,
+          }) : undefined}
+        />
+      ))}
+      {showImport && (
+        <div
+          className="project-modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !isImporting) setShowImport(false)
+          }}
+        >
+          <section className="project-modal import-modal" role="dialog" aria-modal="true" aria-labelledby="import-script-title">
+            <div className="project-modal-heading">
+              <div>
+                <span className="project-modal-kicker">SCREENPLAY</span>
+                <h2 id="import-script-title">Import script</h2>
+                <p className="character-modal-subtitle">{isDramaBoard ? 'Paste or choose a screenplay. It becomes a new episode in this drama.' : 'Paste or choose a screenplay. It becomes a new project.'}</p>
+              </div>
+              <button type="button" className="project-modal-close" aria-label="Close import dialog" disabled={isImporting} onClick={() => setShowImport(false)}>
+                <Icon name="close" size={18} />
+              </button>
+            </div>
+            <div className="scene-heading-grid">
+              {!isDramaBoard && (
+                <label className="project-modal-name">
+                  PROJECT TITLE
+                  <input maxLength={200} value={importTitle} onChange={(event) => setImportTitle(event.target.value)} placeholder="My screenplay" />
+                </label>
+              )}
+              {!isDramaBoard && (
+                <label className="project-modal-name">
+                  TYPE
+                  <select value={importType} onChange={(event) => setImportType(event.target.value as ProjectType)}>
+                    <option value="movie">Movie</option>
+                    <option value="reel">Reel</option>
+                    <option value="drama">Drama</option>
+                  </select>
+                </label>
+              )}
+              {(isDramaBoard || importType === 'drama') && (
+                <label className="project-modal-name">
+                  EPISODE NAME
+                  <input maxLength={200} value={importSubtitle} onChange={(event) => setImportSubtitle(event.target.value)} placeholder="Pilot" />
+                </label>
+              )}
+            </div>
+            <input
+              type="file"
+              accept=".fountain,.txt,.spmd,text/plain"
+              aria-label="Script file"
+              onChange={(event) => {
+                const file = event.target.files?.[0]
+                if (file) void file.text().then(changeImportText)
+              }}
+            />
+            <textarea
+              className="import-textarea"
+              rows={12}
+              value={importText}
+              onChange={(event) => changeImportText(event.target.value)}
+              placeholder="FADE IN:&#10;&#10;INT. HOUSE - NIGHT&#10;&#10;Action..."
+              aria-label="Script text"
+            />
+            {importText.trim() && (
+              <p className="import-summary" role="status">
+                {importPreview.length === 0
+                  ? 'No scenes found. Scene headings need to start with INT. or EXT.'
+                  : `${aiScenes ? 'AI parsed' : 'Found'} ${importPreview.length} scene${importPreview.length === 1 ? '' : 's'}, ${importPreview.reduce((sum, scene) => sum + scene.cues.length, 0)} dialogue lines, ${importPreview.reduce((sum, scene) => sum + scene.notes.length, 0)} action notes and ${new Set(importPreview.flatMap((scene) => scene.cues.map((cue) => cue.speaker.toLowerCase()))).size} speakers. They will be added in a new act.`}
+              </p>
+            )}
+            {importError && <p className="project-modal-error" role="alert">{importError}</p>}
+            <div className="project-modal-actions">
+              <button type="button" className="button button-outline" disabled={isImporting} onClick={() => setShowImport(false)}>Cancel</button>
+              <button
+                type="button"
+                className="button button-outline"
+                disabled={isImporting || isAiParsing || !importText.trim()}
+                title="Uses the AI model configured on the server (OpenAI by default)"
+                onClick={() => void parseWithAi()}
+              >
+                {isAiParsing ? 'AI parsing…' : aiScenes ? 'Re-run AI parse' : 'AI parse'}
+              </button>
+              <button type="button" className="button button-primary" disabled={isImporting || isAiParsing || importPreview.length === 0 || (isDramaBoard ? !importSubtitle.trim() : !importTitle.trim() || (importType === 'drama' && !importSubtitle.trim()))} onClick={() => void importScreenplay()}>
+                {isImporting ? 'Importing…' : isDramaBoard ? 'Import as new episode' : 'Import as new project'}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
       {showCreateScene && (
         <div
           className="project-modal-backdrop"
@@ -2262,10 +2719,6 @@ function App({ user }: { user: { name: string; email: string } }) {
           script={script}
           episodeId={isDramaEpisodeView ? route.episodeId : undefined}
           scene={scenes.find((scene) => scene.id === characterBoardSceneId)}
-          characters={characters}
-          isLoading={isLoadingCharacters}
-          loadError={charactersLoadError}
-          onCharactersChange={setCharacters}
           onClose={closeCharacterBoard}
           onSceneCharactersChange={updateSceneCharacterIds}
         />
@@ -2276,11 +2729,7 @@ function App({ user }: { user: { name: string; email: string } }) {
           scriptId={script.id}
           episodeId={isDramaEpisodeView ? route.episodeId : undefined}
           cue={dialogueEditorCue}
-          characters={characters}
           onClose={() => setDialogueEditor(null)}
-          onCharacterCreated={(created) => setCharacters((current) => current.some((character) => character.id === created.id)
-            ? current.map((character) => character.id === created.id ? created : character)
-            : [...current, created])}
           onSave={saveDialogueCue}
           onAudioUploaded={updateDialogueCue}
         />

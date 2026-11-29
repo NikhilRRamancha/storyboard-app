@@ -1,0 +1,1 @@
+CREATE INDEX IF NOT EXISTS "user_ai_settings_user_idx" ON "user_ai_settings" USING btree ("user_id");
