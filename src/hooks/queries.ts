@@ -1,9 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiRequest } from '../lib/api'
 import type { CharacterRecord, ScriptRecord, ScriptSummary, WardrobeData } from '../types/script'
+import type { ImportJob } from '../../shared/import-jobs'
 
 type ScriptPatch = Partial<Pick<ScriptRecord, 'title' | 'logline' | 'runtimeSeconds'>>
 const assetRefreshInterval = 45 * 60 * 1000
+// Another tab can clear a completed job before this dashboard sees it.
+const dashboardRefreshInterval = 30 * 1000
 
 export const scriptKeys = {
   all: ['scripts'] as const,
@@ -16,11 +19,30 @@ export const characterKeys = {
   list: (scriptId: string, episodeId: string) => ['characters', scriptId, episodeId] as const,
 }
 
-export function useScripts() {
+export function useScripts(refreshDashboard = false) {
   return useQuery({
     queryKey: scriptKeys.all,
     queryFn: ({ signal }) => apiRequest<ScriptSummary[]>('/api/scripts', { signal }),
+    refetchInterval: refreshDashboard ? dashboardRefreshInterval : false,
   })
+}
+
+export const importJobsKey = ['import-jobs'] as const
+
+export function useImportJobs() {
+  return useQuery({
+    queryKey: importJobsKey,
+    queryFn: ({ signal }) => apiRequest<ImportJob[]>('/api/import-jobs', { signal }),
+    refetchInterval: 5000,
+  })
+}
+
+export function hasImportedResult(job: ImportJob, scripts: ScriptSummary[], script: ScriptRecord | null) {
+  if (job.status !== 'completed' || !job.resultScriptId) return false
+  if (!job.targetScriptId) return scripts.some((item) => item.id === job.resultScriptId)
+  return script?.id === job.resultScriptId
+    && script.id === job.targetScriptId
+    && Boolean(job.resultEpisodeId && script.episodes.some((episode) => episode.id === job.resultEpisodeId))
 }
 
 export const aiSettingsKey = ['ai-settings'] as const
@@ -41,6 +63,7 @@ export function mergeScriptRefresh(current: ScriptRecord | undefined, loaded: Sc
   return {
     ...current,
     ...patch,
+    episodes: loaded.episodes,
     acts: current.acts.map((act) => ({
       ...act,
       scenes: act.scenes.map((scene) => ({
@@ -54,11 +77,13 @@ export function mergeScriptRefresh(current: ScriptRecord | undefined, loaded: Sc
 
 export function useScript(scriptId: string, episodeId: string, getPendingPatch: () => ScriptPatch | undefined) {
   const queryClient = useQueryClient()
-  return useQuery({
+  return useQuery<ScriptRecord>({
     queryKey: scriptKeys.detail(scriptId, episodeId),
     enabled: Boolean(scriptId),
     staleTime: assetRefreshInterval,
-    refetchInterval: assetRefreshInterval,
+    refetchInterval: (query) => !episodeId && query.state.data?.projectType === 'drama'
+      ? dashboardRefreshInterval
+      : assetRefreshInterval,
     queryFn: async ({ signal }) => {
       const query = episodeId ? `?episodeId=${encodeURIComponent(episodeId)}` : ''
       const loaded = await apiRequest<ScriptRecord>(`/api/scripts/${encodeURIComponent(scriptId)}${query}`, { signal })

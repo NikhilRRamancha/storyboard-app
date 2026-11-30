@@ -8,7 +8,9 @@ export type AiConfig = {
   apiKey: string
   model: string
   chatModel: string
+  provider?: string
   source: 'user' | 'server'
+  allowLocal?: boolean
 }
 
 export class AiError extends Error {
@@ -53,7 +55,7 @@ function isPrivateAddress(host: string) {
 }
 
 // Returns an error message when a user-supplied provider URL must not be called from the server.
-export function validateProviderUrl(value: string) {
+export function validateProviderUrl(value: string, allowLocal = isLocalDev) {
   let url: URL
   try {
     url = new URL(value)
@@ -61,7 +63,7 @@ export function validateProviderUrl(value: string) {
     return 'Enter a valid URL, for example https://api.openai.com/v1.'
   }
   if (url.username || url.password) return 'The URL must not contain credentials.'
-  if (isLocalDev) return url.protocol === 'https:' || url.protocol === 'http:' ? null : 'The URL must start with http:// or https://.'
+  if (allowLocal) return url.protocol === 'https:' || url.protocol === 'http:' ? null : 'The URL must start with http:// or https://.'
   if (url.protocol !== 'https:') return 'The URL must start with https://.'
   if (privateHost.test(url.hostname) || isPrivateAddress(url.hostname)) return 'Private and local addresses are not allowed on the hosted app.'
   return null
@@ -78,6 +80,7 @@ export async function getAiConfigs(userId: string): Promise<AiConfig[]> {
       apiKey: row.apiKeyEncrypted ? decryptSecret(row.apiKeyEncrypted) : '',
       model: row.model,
       chatModel: row.chatModel || row.model,
+      provider: row.provider,
       source: 'user' as const,
     }))
   }
@@ -111,7 +114,7 @@ export async function chatCompletion(configs: AiConfig[], options: CompletionOpt
 
 async function completeWith(config: AiConfig, options: CompletionOptions) {
   if (config.source === 'user') {
-    const problem = validateProviderUrl(config.baseUrl)
+    const problem = validateProviderUrl(config.baseUrl, config.allowLocal)
     if (problem) throw new AiError(problem, 400)
   }
   const send = (json: boolean) => fetch(`${config.baseUrl}/chat/completions`, {
@@ -124,6 +127,7 @@ async function completeWith(config: AiConfig, options: CompletionOptions) {
       model: options.purpose === 'chat' ? config.chatModel : config.model,
       temperature: options.temperature,
       max_tokens: options.maxTokens,
+      ...(config.provider === 'ollama' ? { reasoning_effort: 'none' } : {}),
       ...(json ? { response_format: { type: 'json_object' } } : {}),
       messages: options.messages,
     }),
@@ -149,7 +153,10 @@ async function completeWith(config: AiConfig, options: CompletionOptions) {
   }
   if (!response.ok) throw new AiError(`The AI provider returned ${response.status}.`)
   const body = await response.json() as { choices?: { message?: { content?: string } }[] }
-  const content = body.choices?.[0]?.message?.content?.trim()
+  const rawContent = body.choices?.[0]?.message?.content?.trim()
+  const content = rawContent?.includes('</think>')
+    ? rawContent.slice(rawContent.indexOf('</think>') + '</think>'.length).trim()
+    : rawContent
   if (!content) throw new AiError('The AI provider returned an empty answer.')
   return content
 }

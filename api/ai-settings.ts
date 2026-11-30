@@ -65,6 +65,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         apiKey,
         model: input.model,
         chatModel: input.chatModel || input.model,
+        provider: input.provider,
         source: 'user',
       }
       try {

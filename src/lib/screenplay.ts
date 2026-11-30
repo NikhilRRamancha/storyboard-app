@@ -21,12 +21,13 @@ export type ParsedScene = {
   emotion?: string
   shot?: string
   props?: string[]
+  characters?: string[]
   notes: ParsedNote[]
   elements: ParsedElement[]
   cues: ParsedCue[]
 }
 
-const SETTING_PATTERN = /^(?:(\d+[A-Z]?)\s+)?(INT\.?\/EXT\.?|EXT\.?\/INT\.?|I\/E\.?|INT\.?|EXT\.?|EST\.?)\s+(.+)$/i
+const SETTING_PATTERN = /^(?:(\d+[A-Z]*)\s+)?(INT\.?\/EXT\.?|EXT\.?\/INT\.?|I\/E\.?|INT\.?|EXT\.?|EST\.?)\s+(.+)$/i
 const TRANSITION_PATTERN = /^(?:[A-Z ]+ TO:|FADE (?:IN|OUT)[:.]?|FADE TO BLACK[:.]?|CUT TO BLACK[:.]?|THE END\.?)$/
 const EXTENSION_PATTERN = /\((V\.O\.|O\.S\.|O\.C\.|CONT'D|CONT’D|FILTERED|ON PHONE|PRE-LAP)\)/gi
 const SHOT_PATTERN = /\b(POV|ANGLE|CLOSE ON|CLOSE-UP|CLOSEUP|WIDE|INSERT|TRACKING|PAN|ZOOM|SHOT|OVER THE SHOULDER|OTS|AERIAL|ESTABLISHING)\b/
@@ -66,7 +67,7 @@ function parseHeading(raw: string) {
     sceneNumber = fountainNumber[1]
     rest = rest.slice(0, fountainNumber.index).trim()
   }
-  const trailing = /\s+(\d+[A-Z]?)$/.exec(rest)
+  const trailing = /\s+(\d+[A-Z]*)$/i.exec(rest)
   if (trailing && (trailing[1] === sceneNumber || (!sceneNumber && rest.includes(' - ')))) {
     sceneNumber = sceneNumber || trailing[1]
     rest = rest.slice(0, trailing.index).trim()

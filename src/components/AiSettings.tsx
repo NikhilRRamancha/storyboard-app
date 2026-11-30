@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { aiSettingsKey } from '../hooks/queries'
 import { apiRequest } from '../lib/api'
+import { FormInput, FormSelect } from './FormControls'
 
 type Connection = {
   id: string
@@ -213,21 +214,21 @@ export function AiSettings() {
             </div>
             <form onSubmit={(event) => void save(event)} className="ai-settings-form">
               <label>Provider
-                <select value={form.provider} onChange={(event) => choose(event.target.value)}>
+                <FormSelect value={form.provider} onChange={(event) => choose(event.target.value)}>
                   {Object.entries(presets).map(([value, preset]) => <option key={value} value={value}>{preset.label}</option>)}
-                </select>
+                </FormSelect>
               </label>
               <label>Base URL
-                <input value={form.baseUrl} onChange={(event) => setForm({ ...form, baseUrl: event.target.value })} required />
+                <FormInput value={form.baseUrl} onChange={(event) => setForm({ ...form, baseUrl: event.target.value })} required />
               </label>
               <label>Model (script parsing)
-                <input value={form.model} onChange={(event) => setForm({ ...form, model: event.target.value })} required />
+                <FormInput value={form.model} onChange={(event) => setForm({ ...form, model: event.target.value })} required />
               </label>
               <label>Chat model (optional, defaults to the model above)
-                <input value={form.chatModel} onChange={(event) => setForm({ ...form, chatModel: event.target.value })} />
+                <FormInput value={form.chatModel} onChange={(event) => setForm({ ...form, chatModel: event.target.value })} />
               </label>
               <label>API key
-                <input
+                <FormInput
                   type="password"
                   autoComplete="off"
                   value={form.apiKey}

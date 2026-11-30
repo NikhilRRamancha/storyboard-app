@@ -1,4 +1,5 @@
 import { relations } from 'drizzle-orm'
+import type { AssistantScreen } from '../../shared/assistant-context.js'
 import {
   boolean,
   integer,
@@ -265,6 +266,51 @@ export const aiCorrections = pgTable('ai_corrections', {
   index('ai_corrections_user_created_idx').on(table.userId, table.createdAt),
 ])
 
+export type AiDraftState = {
+  stage: 'idea' | 'foundation' | 'outline' | 'scenes'
+  originalPrompt: string
+  projectType: 'movie' | 'reel' | 'drama'
+  genre: string
+  tone: string
+  loglines: string[]
+  selectedLogline: string
+  titles: string[]
+  selectedTitle: string
+  awaitingTitleSelection?: boolean
+  protagonist: string
+  goal: string
+  opposition: string
+  stakes: string
+  themes: string[]
+  acts: {
+    id: string
+    title: string
+    scenes: { id: string; title: string; goal: string; action: string; durationSeconds?: number }[]
+  }[]
+  messages: { role: 'user' | 'assistant'; content: string }[]
+  nextSteps: { label: string; prompt: string }[]
+  chatFollowups?: {
+    answerId: string
+    screen: AssistantScreen
+    episodeId?: string
+    sceneId?: string
+    steps: { label: string; prompt: string }[]
+  } | null
+}
+
+export const aiDrafts = pgTable('ai_drafts', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  scriptId: uuid('script_id').references(() => scripts.id, { onDelete: 'set null' }),
+  state: jsonb('state').$type<AiDraftState>().notNull(),
+  archivedAt: timestamp('archived_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('ai_drafts_user_updated_idx').on(table.userId, table.updatedAt),
+  index('ai_drafts_script_idx').on(table.scriptId),
+])
+
 export const userAiSettings = pgTable('user_ai_settings', {
   id: uuid('id').primaryKey().defaultRandom(),
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
@@ -281,6 +327,29 @@ export const userAiSettings = pgTable('user_ai_settings', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [index('user_ai_settings_user_idx').on(table.userId)])
+
+export const scriptImportJobs = pgTable('script_import_jobs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  targetScriptId: uuid('target_script_id').references(() => scripts.id, { onDelete: 'cascade' }),
+  projectTitle: varchar('project_title', { length: 200 }).notNull(),
+  projectType: varchar('project_type', { length: 20 }).notNull(),
+  episodeSubtitle: varchar('episode_subtitle', { length: 200 }).notNull().default(''),
+  sourceText: text('source_text').notNull(),
+  parsedScenes: jsonb('parsed_scenes').$type<unknown[]>().notNull().default([]),
+  useAi: boolean('use_ai').notNull().default(true),
+  status: varchar('status', { length: 20 }).notNull().default('queued'),
+  totalScenes: integer('total_scenes').notNull(),
+  completedScenes: integer('completed_scenes').notNull().default(0),
+  error: text('error').notNull().default(''),
+  resultScriptId: uuid('result_script_id').references(() => scripts.id, { onDelete: 'set null' }),
+  resultEpisodeId: uuid('result_episode_id').references(() => episodes.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('script_import_jobs_queue_idx').on(table.status, table.createdAt),
+  index('script_import_jobs_user_idx').on(table.userId, table.createdAt),
+])
 
 export const usersRelations = relations(users, ({ many }) => ({
   scripts: many(scripts),
@@ -363,4 +432,5 @@ export const schema = {
   sceneElements,
   sceneCharactersRelations,
   dialogueCuesRelations,
+  scriptImportJobs,
 }

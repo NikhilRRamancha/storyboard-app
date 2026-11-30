@@ -4,7 +4,7 @@ import './App.css'
 import { formatTime } from './data/timeline'
 import { apiRequest } from './lib/api'
 import { authClient } from './lib/auth-client'
-import { characterKeys, scriptKeys, useAiSettings, useCharacters, useScript, useScripts, useWardrobe } from './hooks/queries'
+import { characterKeys, hasImportedResult, importJobsKey, scriptKeys, useAiSettings, useCharacters, useImportJobs, useScript, useScripts, useWardrobe } from './hooks/queries'
 import { getSceneCharacters } from './lib/sceneCharacters'
 import { useWorkspaceStore } from './stores/workspace'
 import { ArgumentOverlapModal } from './components/ArgumentOverlapModal'
@@ -15,6 +15,9 @@ import { AssistantPanel } from './components/AssistantPanel'
 import { SettingsPage, isSettingsTab, type SettingsTab } from './components/SettingsPage'
 import type { ActRecord, DialogueCueRecord, EpisodeRecord, ProjectType, SceneAction, SceneElement, SceneRecord, SceneView, ScriptRecord, ScriptSummary } from './types/script'
 import { parseScreenplay, type ParsedScene } from './lib/screenplay'
+import { maxAiScriptScenes, parseAiScript } from './lib/ai-script-parse'
+import type { ImportJob } from '../shared/import-jobs'
+import { getAssistantScreen } from '../shared/assistant-context'
 
 type IconName =
   | 'search'
@@ -34,6 +37,7 @@ type IconName =
   | 'users'
 
 const EMPTY_ACTS: ActRecord[] = []
+const EMPTY_IMPORT_JOBS: ImportJob[] = []
 
 type ProjectRoute = {
   projectId: string
@@ -671,6 +675,34 @@ function TimelineView({
   )
 }
 
+function ImportJobCard({ job, onRetry, onDismiss, onOpen }: {
+  job: ImportJob
+  onRetry: (job: ImportJob, withoutAi?: boolean) => void
+  onDismiss: (job: ImportJob) => void
+  onOpen: (job: ImportJob) => void
+}) {
+  const title = job.targetScriptId ? job.episodeSubtitle : job.projectTitle
+  return (
+    <article className="project-list-card">
+      <div className="project-list-item import-job-card">
+        <span className="project-list-topline"><span>{job.targetScriptId ? 'EPISODE' : job.projectType.toUpperCase()}</span><span>IMPORT</span></span>
+        <strong>{title}</strong>
+        <span className="project-list-logline" role="status">
+          {job.status === 'queued' ? 'Queued — waiting for the local import worker.'
+            : job.status === 'running' ? `Import in progress: ${job.completedScenes} of ${job.totalScenes} scenes. Pauses if the local worker stops.`
+              : job.status === 'failed' ? `Import failed: ${job.error}` : 'Import complete.'}
+        </span>
+        <div className="import-job-actions">
+          {job.status === 'failed' && <button className="button button-outline" onClick={() => onRetry(job)}>Retry</button>}
+          {job.status === 'failed' && <button className="button button-outline" onClick={() => onRetry(job, true)}>Retry without AI</button>}
+          {job.status === 'completed' && job.resultScriptId && <button className="button button-outline" onClick={() => onOpen(job)}>Open</button>}
+          {job.status !== 'running' && <button className="button button-outline" onClick={() => onDismiss(job)}>{job.status === 'queued' ? 'Cancel import' : 'Dismiss'}</button>}
+        </div>
+      </div>
+    </article>
+  )
+}
+
 function App({ user }: { user: { name: string; email: string } }) {
   const [route, setRoute] = useState(() => parseProjectRoute(window.location.pathname))
   const routeRef = useRef(route)
@@ -678,7 +710,21 @@ function App({ user }: { user: { name: string; email: string } }) {
   const pendingScriptPatches = useRef(new Map<string, Partial<Pick<ScriptRecord, 'title' | 'logline' | 'runtimeSeconds'>>>())
   const savingScriptPatches = useRef(new Map<string, Partial<Pick<ScriptRecord, 'title' | 'logline' | 'runtimeSeconds'>>>())
   const queryClient = useQueryClient()
-  const scriptsQuery = useScripts()
+  const scriptsQuery = useScripts(!route.projectId)
+  const importJobsQuery = useImportJobs()
+  const importJobs = importJobsQuery.data ?? EMPTY_IMPORT_JOBS
+  const seenCompletedImports = useRef(new Set<string>())
+  useEffect(() => {
+    for (const job of importJobs) {
+      if (job.status !== 'completed' || seenCompletedImports.current.has(job.id)) continue
+      seenCompletedImports.current.add(job.id)
+      void queryClient.invalidateQueries({ queryKey: scriptKeys.all })
+      if (job.resultScriptId) {
+        void queryClient.invalidateQueries({ queryKey: scriptKeys.details(job.resultScriptId) })
+        void queryClient.invalidateQueries({ queryKey: characterKeys.project(job.resultScriptId) })
+      }
+    }
+  }, [importJobs, queryClient])
   const { data: aiSettings } = useAiSettings()
   const scriptQuery = useScript(route.projectId, route.episodeId, () => {
     const saving = savingScriptPatches.current.get(route.projectId)
@@ -735,15 +781,24 @@ function App({ user }: { user: { name: string; email: string } }) {
   const [showImport, setShowImport] = useState(false)
   const [showAssistant, setShowAssistant] = useState(false)
   const [importText, setImportText] = useState('')
+  const [importFileName, setImportFileName] = useState('')
+  const [isReadingImport, setIsReadingImport] = useState(false)
+  const importRequestId = useRef(0)
+  const aiParseController = useRef<AbortController | null>(null)
   const [isImporting, setIsImporting] = useState(false)
   const [importTitle, setImportTitle] = useState('')
   const [importType, setImportType] = useState<ProjectType>('movie')
   const [importSubtitle, setImportSubtitle] = useState('')
   const [importError, setImportError] = useState('')
   const [aiScenes, setAiScenes] = useState<ParsedScene[] | null>(null)
+  const [aiParseFailed, setAiParseFailed] = useState(false)
   const [isAiParsing, setIsAiParsing] = useState(false)
+  const [aiParseProgress, setAiParseProgress] = useState<{ completed: number; total: number } | null>(null)
   const localPreview = useMemo<ParsedScene[]>(() => (showImport ? parseScreenplay(importText) : []), [showImport, importText])
   const importPreview = aiScenes ?? localPreview
+  const importCharacterCount = new Set(importPreview.flatMap((scene) =>
+    [...scene.cues.map((cue) => cue.speaker), ...(scene.characters ?? [])].map((name) => name.toLowerCase()),
+  )).size
   const changeImportText = (value: string) => {
     setImportText(value)
     setAiScenes(null)
@@ -754,6 +809,23 @@ function App({ user }: { user: { name: string; email: string } }) {
   const [hasPendingChanges, setHasPendingChanges] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [actionError, setLoadError] = useState('')
+  const [importCleanupError, setImportCleanupError] = useState('')
+  const clearingCompletedImports = useRef(new Set<string>())
+  useEffect(() => {
+    for (const job of importJobs) {
+      if (!hasImportedResult(job, scriptsQuery.data ?? [], scriptQuery.data ?? null) || clearingCompletedImports.current.has(job.id)) continue
+      clearingCompletedImports.current.add(job.id)
+      void apiRequest(`/api/import-jobs?id=${encodeURIComponent(job.id)}&completedOnly=true`, { method: 'DELETE' })
+        .then(async () => {
+          setImportCleanupError('')
+          await queryClient.invalidateQueries({ queryKey: importJobsKey })
+        })
+        .catch((error: unknown) => {
+          setImportCleanupError(`Could not clear completed import: ${error instanceof Error ? error.message : 'Please try again.'}`)
+        })
+        .finally(() => { clearingCompletedImports.current.delete(job.id) })
+    }
+  }, [importJobs, importJobsQuery.dataUpdatedAt, scriptsQuery.data, scriptQuery.data, queryClient])
   const loadError = actionError || scriptQuery.error?.message || scriptsQuery.error?.message || ''
   const isLoading = scriptsQuery.isPending || (Boolean(route.projectId) && scriptQuery.isPending)
   const saveMessage = statusMessage || (loadError ? 'Could not connect to database'
@@ -767,6 +839,8 @@ function App({ user }: { user: { name: string; email: string } }) {
   const isCharacterBoardOpen = showCharacterBoard || (isDramaBoard && route.page === 'characters')
   const isStandalonePage = route.page === 'profile' || route.page === 'settings'
   const showProjects = (!route.projectId && !isStandalonePage) || (isDramaRoute && !route.episodeId)
+  const visibleImportJobs = importJobs.filter((job) =>
+    (isDramaBoard ? job.targetScriptId === route.projectId : !job.targetScriptId) && !hasImportedResult(job, scripts, script))
 
   const request = useCallback(async <T,>(path: string, init?: RequestInit) => {
     return apiRequest<T>(path, init)
@@ -891,6 +965,13 @@ function App({ user }: { user: { name: string; email: string } }) {
     [scenes],
   )
   const selectedScene = scenes.find((scene) => scene.id === selectedId) ?? scenes[0]
+  const assistantScreen = getAssistantScreen({
+    hasProject: Boolean(route.projectId),
+    isDramaBoard,
+    view,
+    hasScene: Boolean(selectedScene),
+  })
+  const assistantScene = !isCharacterOrWardrobeView ? selectedScene : scenes.find((scene) => scene.id === selectedId)
   const countScene = isCharacterOrWardrobeView ? scenes.find((scene) => scene.id === selectedId) : undefined
   const characterCount = countScene ? getSceneCharacters(countScene, characters).length : characters.length
   const wardrobeItemCount = countScene
@@ -954,77 +1035,156 @@ function App({ user }: { user: { name: string; email: string } }) {
 
   const openImport = () => {
     setImportError('')
+    setAiParseFailed(false)
     setImportTitle('')
     setImportType('movie')
     setImportSubtitle('')
     setShowImport(true)
   }
 
-  const importScreenplay = async () => {
-    if (importPreview.length === 0 || isImporting) return
+  const closeImport = () => {
+    importRequestId.current += 1
+    aiParseController.current?.abort()
+    aiParseController.current = null
+    setIsReadingImport(false)
+    setIsAiParsing(false)
+    setAiParseProgress(null)
+    setShowImport(false)
+  }
+
+  const readImportFile = async (file: File) => {
+    const requestId = ++importRequestId.current
+    changeImportText('')
+    setImportFileName('')
+    setImportError('')
+    setAiParseFailed(false)
+    setIsReadingImport(true)
+    try {
+      let text: string
+      if (/\.pdf$/i.test(file.name)) {
+        if (file.size > 3 * 1024 * 1024) throw new Error('The PDF must be 3 MB or smaller.')
+        const base64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onerror = () => reject(new Error('Could not read the PDF file.'))
+          reader.onabort = () => reject(new Error('Reading the PDF file was cancelled.'))
+          reader.onload = () => {
+            if (typeof reader.result !== 'string' || !reader.result.includes(',')) {
+              reject(new Error('Could not read the PDF file.'))
+            } else {
+              resolve(reader.result.slice(reader.result.indexOf(',') + 1))
+            }
+          }
+          reader.readAsDataURL(file)
+        })
+        if (requestId !== importRequestId.current) return
+        const result = await request<{ text: string }>('/api/script-pdf', {
+          method: 'POST',
+          body: JSON.stringify({ base64 }),
+        })
+        text = result.text
+      } else if (/\.(fountain|txt|spmd)$/i.test(file.name)) {
+        text = await file.text()
+        if (!text.trim()) throw new Error('The selected file is empty.')
+      } else {
+        throw new Error('Choose a PDF, Fountain, TXT, or SPMD file.')
+      }
+      if (requestId !== importRequestId.current) return
+      changeImportText(text)
+      setImportFileName(file.name)
+    } catch (error) {
+      if (requestId === importRequestId.current) {
+        setImportError(error instanceof Error ? `Could not read the file: ${error.message}` : 'Could not read the file.')
+      }
+    } finally {
+      if (requestId === importRequestId.current) setIsReadingImport(false)
+    }
+  }
+
+  const importScreenplay = async (useAi = true) => {
+    if (importPreview.length === 0 || isImporting || aiParseController.current) return
     const needsEpisode = isDramaBoard || (!route.projectId && importType === 'drama')
     if (isDramaBoard ? !script : !importTitle.trim()) return
     if (needsEpisode && !importSubtitle.trim()) return
     setIsImporting(true)
     setImportError('')
-    let createdScript: ScriptSummary | undefined
-    let createdEpisode: EpisodeRecord | undefined
     try {
-      let scriptId = script?.id ?? ''
-      if (!isDramaBoard) {
-        createdScript = await request<ScriptSummary>('/api/scripts', {
-          method: 'POST',
-          body: JSON.stringify({ title: importTitle.trim(), projectType: importType }),
-        })
-        scriptId = createdScript.id
-      }
-      if (needsEpisode) {
-        createdEpisode = await request<EpisodeRecord>(`/api/episodes?scriptId=${scriptId}`, {
-          method: 'POST',
-          body: JSON.stringify({ subtitle: importSubtitle.trim() }),
-        })
-      }
-      await request<ScriptRecord>('/api/script-import', {
+      await request<ImportJob>('/api/import-jobs', {
         method: 'POST',
         body: JSON.stringify({
-          scriptId,
-          ...(createdEpisode ? { episodeId: createdEpisode.id } : {}),
-          scenes: importPreview,
+          ...(isDramaBoard && script ? { targetScriptId: script.id } : {}),
+          projectTitle: isDramaBoard && script ? script.title : importTitle.trim(),
+          projectType: isDramaBoard ? 'drama' : importType,
+          episodeSubtitle: needsEpisode ? importSubtitle.trim() : '',
+          sourceText: importText,
+          useAi,
+          ...(useAi && aiScenes ? { parsedScenes: aiScenes } : {}),
         }),
       })
-      await queryClient.invalidateQueries({ queryKey: scriptKeys.details(scriptId) })
-      void queryClient.invalidateQueries({ queryKey: characterKeys.project(scriptId) })
-      const count = importPreview.length
-      if (createdScript) setScripts((current) => [createdScript as ScriptSummary, ...current])
-      setShowImport(false)
+      await queryClient.invalidateQueries({ queryKey: importJobsKey })
+      closeImport()
       changeImportText('')
-      setView(importType === 'drama' || isDramaBoard ? 'grid' : 'timeline')
-      navigateTo(projectPath(scriptId, createdEpisode?.id))
-      setSaveMessage(`Imported ${count} scenes`)
+      setImportFileName('')
+      setSaveMessage('Import queued')
     } catch (error) {
-      if (createdScript) await request(`/api/scripts/${createdScript.id}`, { method: 'DELETE' }).catch(() => undefined)
-      else if (createdEpisode) await request(`/api/episodes/${createdEpisode.id}`, { method: 'DELETE' }).catch(() => undefined)
-      setImportError(error instanceof Error ? error.message : 'Could not import the script.')
+      if (useAi) setAiParseFailed(true)
+      setImportError(`${error instanceof Error ? error.message : 'Could not queue the import.'}${useAi ? ' You can retry without AI; non-speaking characters will not be detected.' : ''}`)
     } finally {
       setIsImporting(false)
     }
   }
 
-  const parseWithAi = async () => {
-    if (!importText.trim() || isAiParsing) return
-    setIsAiParsing(true)
-    setImportError('')
+  const updateImportJob = async (job: ImportJob, method: 'PATCH' | 'DELETE', withoutAi = false) => {
     try {
-      const result = await request<{ scenes: ParsedScene[] }>('/api/script-parse', {
-        method: 'POST',
-        body: JSON.stringify({ text: importText }),
+      setLoadError('')
+      await request(`/api/import-jobs?id=${encodeURIComponent(job.id)}`, {
+        method, ...(method === 'PATCH' ? { body: JSON.stringify({ withoutAi }) } : {}),
       })
-      setAiScenes(result.scenes)
+      if (method === 'DELETE') setImportCleanupError('')
+      await queryClient.invalidateQueries({ queryKey: importJobsKey })
     } catch (error) {
-      setAiScenes(null)
-      setImportError(`${error instanceof Error ? error.message : 'AI parsing failed.'} Using the built-in parser instead.`)
+      setLoadError(error instanceof Error ? error.message : 'Could not update the import job.')
+    }
+  }
+
+  const parseWithAi = async (): Promise<ParsedScene[] | null> => {
+    if (!importText.trim() || aiParseController.current) return null
+    const requestId = ++importRequestId.current
+    const controller = new AbortController()
+    aiParseController.current = controller
+    setIsAiParsing(true)
+    setAiParseProgress(null)
+    setImportError('')
+    setAiParseFailed(false)
+    try {
+      const scenes = await parseAiScript(
+        importText,
+        async (text, signal) => {
+          const result = await request<{ scenes: ParsedScene[] }>('/api/script-parse', {
+            method: 'POST',
+            body: JSON.stringify({ text }),
+            signal,
+          })
+          return result.scenes
+        },
+        controller.signal,
+        (completed, total) => setAiParseProgress({ completed, total }),
+      )
+      if (requestId !== importRequestId.current) return null
+      setAiScenes(scenes)
+      return scenes
+    } catch (error) {
+      if (requestId === importRequestId.current) {
+        setAiScenes(null)
+        setAiParseFailed(true)
+        setImportError(`${error instanceof Error ? error.message : 'AI parsing failed.'} Retry, or import without AI; non-speaking characters will not be detected.`)
+      }
+      return null
     } finally {
-      setIsAiParsing(false)
+      if (requestId === importRequestId.current) {
+        aiParseController.current = null
+        setIsAiParsing(false)
+        setAiParseProgress(null)
+      }
     }
   }
 
@@ -1207,6 +1367,83 @@ function App({ user }: { user: { name: string; email: string } }) {
       setSaveMessage(`Could not create script: ${message}`)
     } finally {
       setIsCreatingProject(false)
+    }
+  }
+
+  const createScriptFromAssistant = async (input: {
+    title: string
+    logline: string
+    projectType: ProjectType
+    withStarterPlan: boolean
+    draftId?: string
+    acts?: {
+      title: string
+      scenes: { title: string; goal: string; action: string; durationSeconds?: number }[]
+    }[]
+  }) => {
+    type StarterPlan = {
+      acts: {
+        title: string
+        scenes: { title: string; goal?: string; action: string; durationSeconds?: number }[]
+      }[]
+    }
+
+    setSaveMessage(input.withStarterPlan ? 'Writing starter plan…' : 'Creating script…')
+    let plan: StarterPlan | undefined
+    let created: ScriptSummary | undefined
+    try {
+      if (input.acts?.length) {
+        plan = { acts: input.acts }
+      } else if (input.withStarterPlan) {
+        plan = await request<StarterPlan>('/api/ai-project-plan', {
+          method: 'POST',
+          body: JSON.stringify({ logline: input.logline, projectType: input.projectType }),
+        })
+      }
+      created = await request<ScriptSummary>('/api/scripts', {
+        method: 'POST',
+        body: JSON.stringify({ title: input.title, logline: input.logline, projectType: input.projectType }),
+      })
+
+      let episode: EpisodeRecord | undefined
+      if (input.projectType === 'drama' && plan) {
+        episode = await request<EpisodeRecord>(`/api/episodes?scriptId=${encodeURIComponent(created.id)}`, {
+          method: 'POST',
+          body: JSON.stringify({ subtitle: 'Pilot' }),
+        })
+      }
+      if (plan) {
+        for (const act of plan.acts) {
+          const query = new URLSearchParams({ scriptId: created.id })
+          if (episode) query.set('episodeId', episode.id)
+          const createdAct = await request<ActRecord>(`/api/acts?${query}`, {
+            method: 'POST',
+            body: JSON.stringify({ title: act.title }),
+          })
+          for (const scene of act.scenes) {
+            await request<SceneRecord>(`/api/scenes?actId=${encodeURIComponent(createdAct.id)}`, {
+              method: 'POST',
+              body: JSON.stringify({ title: scene.title, action: scene.action || scene.goal, durationSeconds: scene.durationSeconds }),
+            })
+          }
+        }
+      }
+
+      setScripts((current) => [created as ScriptSummary, ...current])
+      if (input.draftId) {
+        await request(`/api/ai-drafts?id=${encodeURIComponent(input.draftId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ scriptId: created.id }),
+        }).catch(() => undefined)
+      }
+      await queryClient.invalidateQueries({ queryKey: scriptKeys.details(created.id) })
+      setView(input.projectType === 'drama' && !episode ? 'grid' : 'timeline')
+      setShowAssistant(false)
+      navigateTo(projectPath(created.id, episode?.id))
+      setSaveMessage(plan ? 'Project and starter scenes created' : 'Project created')
+    } catch (error) {
+      if (created) await request(`/api/scripts/${created.id}`, { method: 'DELETE' }).catch(() => undefined)
+      throw error
     }
   }
 
@@ -1806,7 +2043,9 @@ function App({ user }: { user: { name: string; email: string } }) {
                   </div>
                 </section>
                 {loadError && <p className="projects-error" role="alert">{loadError}</p>}
-                {script.episodes.length === 0 && (
+                {importJobsQuery.error && <p className="projects-error" role="alert">Could not load import status: {importJobsQuery.error.message}</p>}
+                {importCleanupError && <p className="projects-error" role="alert">{importCleanupError}</p>}
+                {script.episodes.length === 0 && visibleImportJobs.length === 0 && (
                   <div className="projects-empty">
                     <Icon name="film" size={24} />
                     <strong>No episodes yet</strong>
@@ -1816,8 +2055,11 @@ function App({ user }: { user: { name: string; email: string } }) {
                     </button>
                   </div>
                 )}
-                {script.episodes.length > 0 && (
+                {(script.episodes.length > 0 || visibleImportJobs.length > 0) && (
                   <section className="project-list-grid" aria-label="Drama episodes">
+                    {visibleImportJobs.map((job) => (
+                      <ImportJobCard key={job.id} job={job} onRetry={(item, withoutAi) => void updateImportJob(item, 'PATCH', withoutAi)} onDismiss={(item) => void updateImportJob(item, 'DELETE')} onOpen={(item) => item.resultScriptId && navigateTo(projectPath(item.resultScriptId, item.resultEpisodeId ?? undefined))} />
+                    ))}
                     {script.episodes.map((episode) => (
                       <article className="project-list-card" key={episode.id}>
                         <button className="project-list-item" onClick={() => openEpisode(episode)}>
@@ -1857,8 +2099,10 @@ function App({ user }: { user: { name: string; email: string } }) {
               </button>
             </section>
             {loadError && <p className="projects-error" role="alert">{loadError}</p>}
+            {importJobsQuery.error && <p className="projects-error" role="alert">Could not load import status: {importJobsQuery.error.message}</p>}
+            {importCleanupError && <p className="projects-error" role="alert">{importCleanupError}</p>}
             {isLoading && scripts.length === 0 && <p className="projects-message" role="status">Loading projects…</p>}
-            {!isLoading && !loadError && scripts.length === 0 && (
+            {!isLoading && !loadError && scripts.length === 0 && visibleImportJobs.length === 0 && (
               <div className="projects-empty">
                 <Icon name="film" size={24} />
                 <strong>No projects yet</strong>
@@ -1868,8 +2112,11 @@ function App({ user }: { user: { name: string; email: string } }) {
                 </button>
               </div>
             )}
-            {scripts.length > 0 && (
+            {(scripts.length > 0 || visibleImportJobs.length > 0) && (
               <section className="project-list-grid" aria-label="All projects">
+                {visibleImportJobs.map((job) => (
+                  <ImportJobCard key={job.id} job={job} onRetry={(item, withoutAi) => void updateImportJob(item, 'PATCH', withoutAi)} onDismiss={(item) => void updateImportJob(item, 'DELETE')} onOpen={(item) => item.resultScriptId && navigateTo(projectPath(item.resultScriptId, item.resultEpisodeId ?? undefined))} />
+                ))}
                 {scripts.map((item) => (
                   <article className="project-list-card" key={item.id}>
                     <button className="project-list-item" onClick={() => openScript(item.id)}>
@@ -2542,18 +2789,20 @@ function App({ user }: { user: { name: string; email: string } }) {
           </section>
         </div>
       )}
-      {showAssistant && aiSettings?.verified && !isStandalonePage && (showProjects ? (
-        <AssistantPanel key="workspace" onClose={() => setShowAssistant(false)} />
+      {showAssistant && aiSettings?.verified && !isStandalonePage && (!route.projectId ? (
+        <AssistantPanel key="workspace" screen={assistantScreen} onClose={() => setShowAssistant(false)} onCreateProject={createScriptFromAssistant} />
       ) : script && (
         <AssistantPanel
           key={script.id}
           scriptId={script.id}
-          sceneId={selectedScene?.id}
-          sceneTitle={selectedScene?.title}
+          episodeId={route.episodeId || undefined}
+          screen={assistantScreen}
+          sceneId={assistantScene?.id}
+          sceneTitle={assistantScene?.title}
           onClose={() => setShowAssistant(false)}
           onUseLogline={(text) => updateScript({ logline: text })}
-          onSetSceneAction={selectedScene ? (text, mode) => updateScene(selectedScene.id, {
-            action: mode === 'append' && selectedScene.action.trim() ? `${selectedScene.action.trimEnd()}\n\n${text}` : text,
+          onSetSceneAction={assistantScene ? (text, mode) => updateScene(assistantScene.id, {
+            action: mode === 'append' && assistantScene.action.trim() ? `${assistantScene.action.trimEnd()}\n\n${text}` : text,
           }) : undefined}
         />
       ))}
@@ -2561,7 +2810,7 @@ function App({ user }: { user: { name: string; email: string } }) {
         <div
           className="project-modal-backdrop"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget && !isImporting) setShowImport(false)
+            if (event.target === event.currentTarget && !isImporting) closeImport()
           }}
         >
           <section className="project-modal import-modal" role="dialog" aria-modal="true" aria-labelledby="import-script-title">
@@ -2569,9 +2818,9 @@ function App({ user }: { user: { name: string; email: string } }) {
               <div>
                 <span className="project-modal-kicker">SCREENPLAY</span>
                 <h2 id="import-script-title">Import script</h2>
-                <p className="character-modal-subtitle">{isDramaBoard ? 'Paste or choose a screenplay. It becomes a new episode in this drama.' : 'Paste or choose a screenplay. It becomes a new project.'}</p>
+                <p className="character-modal-subtitle">{isDramaBoard ? 'Choose a screenplay file. It becomes a new episode in this drama.' : 'Choose a screenplay file. It becomes a new project.'}</p>
               </div>
-              <button type="button" className="project-modal-close" aria-label="Close import dialog" disabled={isImporting} onClick={() => setShowImport(false)}>
+              <button type="button" className="project-modal-close" aria-label="Close import dialog" disabled={isImporting} onClick={closeImport}>
                 <Icon name="close" size={18} />
               </button>
             </div>
@@ -2579,13 +2828,13 @@ function App({ user }: { user: { name: string; email: string } }) {
               {!isDramaBoard && (
                 <label className="project-modal-name">
                   PROJECT TITLE
-                  <input maxLength={200} value={importTitle} onChange={(event) => setImportTitle(event.target.value)} placeholder="My screenplay" />
+                  <input maxLength={200} value={importTitle} disabled={isAiParsing || isImporting} onChange={(event) => setImportTitle(event.target.value)} placeholder="My screenplay" />
                 </label>
               )}
               {!isDramaBoard && (
                 <label className="project-modal-name">
                   TYPE
-                  <select value={importType} onChange={(event) => setImportType(event.target.value as ProjectType)}>
+                  <select value={importType} disabled={isAiParsing || isImporting} onChange={(event) => setImportType(event.target.value as ProjectType)}>
                     <option value="movie">Movie</option>
                     <option value="reel">Reel</option>
                     <option value="drama">Drama</option>
@@ -2595,48 +2844,63 @@ function App({ user }: { user: { name: string; email: string } }) {
               {(isDramaBoard || importType === 'drama') && (
                 <label className="project-modal-name">
                   EPISODE NAME
-                  <input maxLength={200} value={importSubtitle} onChange={(event) => setImportSubtitle(event.target.value)} placeholder="Pilot" />
+                  <input maxLength={200} value={importSubtitle} disabled={isAiParsing || isImporting} onChange={(event) => setImportSubtitle(event.target.value)} placeholder="Pilot" />
                 </label>
               )}
             </div>
+            <p className="import-summary">Import queues the extracted text for the local worker to analyze scene by scene, including non-speaking characters. A progress card appears on the dashboard. Processing can continue after you close the browser while the worker is running. Provider charges may apply. AI parse runs immediately if you want to review first.</p>
             <input
               type="file"
-              accept=".fountain,.txt,.spmd,text/plain"
+              accept=".pdf,.fountain,.txt,.spmd,application/pdf,text/plain"
               aria-label="Script file"
+              disabled={isImporting || isAiParsing || isReadingImport}
               onChange={(event) => {
                 const file = event.target.files?.[0]
-                if (file) void file.text().then(changeImportText)
+                if (file) void readImportFile(file)
+                event.target.value = ''
               }}
             />
-            <textarea
-              className="import-textarea"
-              rows={12}
-              value={importText}
-              onChange={(event) => changeImportText(event.target.value)}
-              placeholder="FADE IN:&#10;&#10;INT. HOUSE - NIGHT&#10;&#10;Action..."
-              aria-label="Script text"
-            />
+            <p className="import-summary">PDF (up to 3 MB), Fountain, TXT, or SPMD. The server extracts PDF text only; scanned content is not read and pages without text are rejected. AI analysis supports up to {maxAiScriptScenes} scenes and 400,000 characters per scene.</p>
+            {isReadingImport && <p className="import-summary" role="status">Reading file…</p>}
+            {isAiParsing && aiParseProgress && <p className="import-summary" role="status">AI preview: {aiParseProgress.completed} of {aiParseProgress.total} scenes. Keep this dialog open until the preview finishes.</p>}
+            {importFileName && <p className="import-summary">Selected: {importFileName}</p>}
             {importText.trim() && (
               <p className="import-summary" role="status">
                 {importPreview.length === 0
                   ? 'No scenes found. Scene headings need to start with INT. or EXT.'
-                  : `${aiScenes ? 'AI parsed' : 'Found'} ${importPreview.length} scene${importPreview.length === 1 ? '' : 's'}, ${importPreview.reduce((sum, scene) => sum + scene.cues.length, 0)} dialogue lines, ${importPreview.reduce((sum, scene) => sum + scene.notes.length, 0)} action notes and ${new Set(importPreview.flatMap((scene) => scene.cues.map((cue) => cue.speaker.toLowerCase()))).size} speakers. They will be added in a new act.`}
+                  : `${aiScenes ? 'AI parsed' : 'Found'} ${importPreview.length} scene${importPreview.length === 1 ? '' : 's'}, ${importPreview.reduce((sum, scene) => sum + scene.cues.length, 0)} dialogue lines, ${importPreview.reduce((sum, scene) => sum + scene.notes.length, 0)} action notes and ${importCharacterCount} character${importCharacterCount === 1 ? '' : 's'}. They will be added in a new act.`}
               </p>
+            )}
+            {aiScenes && (
+              <details className="import-summary">
+                <summary>Review AI-detected appearances by scene</summary>
+                <p>AI can miss characters or confuse names. Dialogue speakers are also assigned, including off-screen speakers. You can adjust assignments after importing.</p>
+                <ul>
+                  {aiScenes.map((scene, index) => (
+                    <li key={index}>{scene.sceneNumber ? `${scene.sceneNumber} ` : ''}{scene.title}: {scene.characters?.join(', ') || 'No appearances detected'}</li>
+                  ))}
+                </ul>
+              </details>
             )}
             {importError && <p className="project-modal-error" role="alert">{importError}</p>}
             <div className="project-modal-actions">
-              <button type="button" className="button button-outline" disabled={isImporting} onClick={() => setShowImport(false)}>Cancel</button>
+              <button type="button" className="button button-outline" disabled={isImporting} onClick={closeImport}>Cancel</button>
               <button
                 type="button"
                 className="button button-outline"
-                disabled={isImporting || isAiParsing || !importText.trim()}
-                title="Uses the AI model configured on the server (OpenAI by default)"
+                disabled={isImporting || isReadingImport || isAiParsing || !importText.trim()}
+                title={`Uses your configured AI connection; supports up to ${maxAiScriptScenes} scenes per script.`}
                 onClick={() => void parseWithAi()}
               >
                 {isAiParsing ? 'AI parsing…' : aiScenes ? 'Re-run AI parse' : 'AI parse'}
               </button>
-              <button type="button" className="button button-primary" disabled={isImporting || isAiParsing || importPreview.length === 0 || (isDramaBoard ? !importSubtitle.trim() : !importTitle.trim() || (importType === 'drama' && !importSubtitle.trim()))} onClick={() => void importScreenplay()}>
-                {isImporting ? 'Importing…' : isDramaBoard ? 'Import as new episode' : 'Import as new project'}
+              {aiParseFailed && (
+                <button type="button" className="button button-outline" disabled={isImporting || isReadingImport || isAiParsing || localPreview.length === 0 || (isDramaBoard ? !importSubtitle.trim() : !importTitle.trim() || (importType === 'drama' && !importSubtitle.trim()))} onClick={() => void importScreenplay(false)}>
+                  Import without AI
+                </button>
+              )}
+              <button type="button" className="button button-primary" disabled={isImporting || isReadingImport || isAiParsing || importPreview.length === 0 || (isDramaBoard ? !importSubtitle.trim() : !importTitle.trim() || (importType === 'drama' && !importSubtitle.trim()))} onClick={() => void importScreenplay()}>
+                {isImporting ? 'Queuing…' : isAiParsing ? 'Analyzing…' : isDramaBoard ? 'Import as new episode' : 'Import as new project'}
               </button>
             </div>
           </section>

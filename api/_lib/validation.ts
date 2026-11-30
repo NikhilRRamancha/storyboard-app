@@ -35,6 +35,7 @@ export const scriptImportSchema = z.object({
     emotion: z.string().max(200).optional(),
     shot: z.string().max(200).optional(),
     props: z.array(nonEmptyString(200)).max(50).optional(),
+    characters: z.array(nonEmptyString(120)).max(100).default([]),
     notes: z.array(z.object({ afterCue: z.number().int().min(0).max(499), text: nonEmptyString(5000) })).max(200).default([]),
     cues: z.array(z.object({
       speaker: nonEmptyString(120),
