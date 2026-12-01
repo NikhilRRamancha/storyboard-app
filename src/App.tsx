@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type SetStateAction } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type SetStateAction } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import './App.css'
 import { formatTime } from './data/timeline'
@@ -7,13 +7,14 @@ import { authClient } from './lib/auth-client'
 import { characterKeys, hasImportedResult, importJobsKey, scriptKeys, useAiSettings, useCharacters, useImportJobs, useScript, useScripts, useWardrobe } from './hooks/queries'
 import { getSceneCharacters } from './lib/sceneCharacters'
 import { useWorkspaceStore } from './stores/workspace'
+import { useAiStore } from './stores/ai'
 import { ArgumentOverlapModal } from './components/ArgumentOverlapModal'
 import { CharacterBoardModal, CharacterListPage } from './components/CharacterBoardModal'
 import { getSceneWardrobeIds, WardrobePage } from './components/WardrobeViews'
 import { DialogueCueModal } from './components/DialogueCueModal'
 import { AssistantPanel } from './components/AssistantPanel'
 import { SettingsPage, isSettingsTab, type SettingsTab } from './components/SettingsPage'
-import type { ActRecord, DialogueCueRecord, EpisodeRecord, ProjectType, SceneAction, SceneElement, SceneRecord, SceneView, ScriptRecord, ScriptSummary } from './types/script'
+import type { ActRecord, CharacterRecord, DialogueCueRecord, EpisodeRecord, ProjectType, SceneAction, SceneElement, SceneRecord, SceneView, ScriptRecord, ScriptSummary } from './types/script'
 import { parseScreenplay, type ParsedScene } from './lib/screenplay'
 import { maxAiScriptScenes, parseAiScript } from './lib/ai-script-parse'
 import type { ImportJob } from '../shared/import-jobs'
@@ -38,6 +39,7 @@ type IconName =
 
 const EMPTY_ACTS: ActRecord[] = []
 const EMPTY_IMPORT_JOBS: ImportJob[] = []
+const EMPTY_CHARACTERS: CharacterRecord[] = []
 
 type ProjectRoute = {
   projectId: string
@@ -308,8 +310,8 @@ function TimelineView({
   onUngroupOverlapGroup: (scene: SceneView, groupId: string) => void
   onSaveActions: (scene: SceneView, actions: SceneAction[]) => void | Promise<void>
 }) {
-  const selectedId = useWorkspaceStore((state) => state.selectedId) || allScenes[0]?.id || ''
-  const onSelect = useWorkspaceStore((state) => state.setSelectedId)
+  const selectedId = useWorkspaceStore((state) => state.selectedId)
+  const onSelect = useWorkspaceStore((state) => state.toggleSelectedId)
   const activeSpeaker = useWorkspaceStore((state) => state.activeSpeaker)
   const onSpeakerChange = useWorkspaceStore((state) => state.setActiveSpeaker)
   const [draggedCueId, setDraggedCueId] = useState('')
@@ -361,6 +363,7 @@ function TimelineView({
                     }}
                     title={`Scene ${scene.id}: ${scene.title} · ${formatTime(range.start)}–${formatTime(range.end)}`}
                     aria-label={`Jump to scene ${scene.id}, ${scene.title}`}
+                    aria-pressed={scene.id === selectedId}
                     onClick={() => {
                       onSelect(scene.id)
                       scrollToTimelineScene(scene.id)
@@ -537,12 +540,12 @@ function TimelineView({
                 <i />
                 <span>{formatTime(range.end)}</span>
               </div>
-              <button className="timeline-scene-image" onClick={() => onSelect(scene.id)} aria-label={`Select ${scene.title}`}>
+              <button className="timeline-scene-image" onClick={() => onSelect(scene.id)} aria-label={`Select ${scene.title}`} aria-pressed={scene.id === selectedId}>
                 <Photo src={scene.imageUrl} alt={`Visual reference for ${scene.title}`} />
                 <span>{String(scene.position + 1).padStart(2, '0')}</span>
               </button>
               <div className="timeline-scene-body">
-                <button className="timeline-scene-title" onClick={() => onSelect(scene.id)}>
+                <button className="timeline-scene-title" onClick={() => onSelect(scene.id)} aria-pressed={scene.id === selectedId}>
                   <span>{scene.act} · {formatTime(range.start)}</span>
                   <strong>{scene.title}</strong>
                   <small>{scene.location}</small>
@@ -735,7 +738,7 @@ function App({ user }: { user: { name: string; email: string } }) {
   const wardrobeData = useWardrobe(route.projectId).data
   const scripts = scriptsQuery.data ?? []
   const script = scriptQuery.data ?? null
-  const characters = charactersQuery.data ?? []
+  const characters = charactersQuery.data ?? EMPTY_CHARACTERS
   const setScripts = (update: SetStateAction<ScriptSummary[]>) => {
     queryClient.setQueryData<ScriptSummary[]>(scriptKeys.all, (current = []) =>
       typeof update === 'function' ? update(current) : update)
@@ -773,6 +776,7 @@ function App({ user }: { user: { name: string; email: string } }) {
   const [createSceneError, setCreateSceneError] = useState('')
   const selectedId = useWorkspaceStore((state) => state.selectedId)
   const setSelectedId = useWorkspaceStore((state) => state.setSelectedId)
+  const toggleSelectedId = useWorkspaceStore((state) => state.toggleSelectedId)
   const [activeAct, setActiveAct] = useState('ALL SCENES')
   const [search, setSearch] = useState('')
   const [newProp, setNewProp] = useState('')
@@ -964,7 +968,8 @@ function App({ user }: { user: { name: string; email: string } }) {
     () => Array.from(new Set(scenes.flatMap((scene) => scene.dialogueCues.map((cue) => cue.speaker)))),
     [scenes],
   )
-  const selectedScene = scenes.find((scene) => scene.id === selectedId) ?? scenes[0]
+  const selectedScene = scenes.find((scene) => scene.id === selectedId)
+  const hasInspector = !showProjects && !isStandalonePage && !isCharacterOrWardrobeView && Boolean(selectedScene)
   const assistantScreen = getAssistantScreen({
     hasProject: Boolean(route.projectId),
     isDramaBoard,
@@ -972,6 +977,17 @@ function App({ user }: { user: { name: string; email: string } }) {
     hasScene: Boolean(selectedScene),
   })
   const assistantScene = !isCharacterOrWardrobeView ? selectedScene : scenes.find((scene) => scene.id === selectedId)
+  const aiContext = useAiStore((state) => state.context)
+  useLayoutEffect(() => {
+    useAiStore.getState().setContext(isStandalonePage ? null : {
+      screen: assistantScreen,
+      projectId: route.projectId,
+      episodeId: route.episodeId,
+      project: script,
+      characters,
+      scene: assistantScene ?? null,
+    })
+  }, [isStandalonePage, assistantScreen, route.projectId, route.episodeId, script, characters, assistantScene])
   const countScene = isCharacterOrWardrobeView ? scenes.find((scene) => scene.id === selectedId) : undefined
   const characterCount = countScene ? getSceneCharacters(countScene, characters).length : characters.length
   const wardrobeItemCount = countScene
@@ -1429,20 +1445,31 @@ function App({ user }: { user: { name: string; email: string } }) {
         }
       }
 
-      setScripts((current) => [created as ScriptSummary, ...current])
       if (input.draftId) {
         await request(`/api/ai-drafts?id=${encodeURIComponent(input.draftId)}`, {
           method: 'PATCH',
           body: JSON.stringify({ scriptId: created.id }),
-        }).catch(() => undefined)
+        })
       }
       await queryClient.invalidateQueries({ queryKey: scriptKeys.details(created.id) })
+      const completedProject = created
+      setScripts((current) => [completedProject, ...current])
       setView(input.projectType === 'drama' && !episode ? 'grid' : 'timeline')
       setShowAssistant(false)
       navigateTo(projectPath(created.id, episode?.id))
       setSaveMessage(plan ? 'Project and starter scenes created' : 'Project created')
     } catch (error) {
-      if (created) await request(`/api/scripts/${created.id}`, { method: 'DELETE' }).catch(() => undefined)
+      if (created) {
+        try {
+          await request(`/api/scripts/${created.id}`, { method: 'DELETE' })
+        } catch (cleanupError) {
+          const incompleteProject = created
+          setScripts((current) => [incompleteProject, ...current.filter((item) => item.id !== incompleteProject.id)])
+          const reason = error instanceof Error ? error.message : 'Project creation failed.'
+          const cleanup = cleanupError instanceof Error ? cleanupError.message : 'Cleanup failed.'
+          throw new Error(`${reason} The incomplete project "${created.title}" could not be removed: ${cleanup}`)
+        }
+      }
       throw error
     }
   }
@@ -1619,7 +1646,7 @@ function App({ user }: { user: { name: string; email: string } }) {
           scenes: act.scenes.filter((scene) => scene.id !== id),
         })),
       }))
-      if (selectedId === id) setSelectedId(scenes.find((scene) => scene.id !== id)?.id ?? '')
+      if (selectedId === id) setSelectedId('')
       setNewProp('')
       setSaveMessage('Scene removed')
     } catch (error) {
@@ -1801,10 +1828,7 @@ function App({ user }: { user: { name: string; email: string } }) {
   const filterAct = (act: string) => {
     setStoryboardView('grid')
     setActiveAct(act)
-    if (act !== 'ALL SCENES') {
-      const firstInAct = scenes.find((scene) => scene.act === act)
-      if (firstInAct) setSelectedId(firstInAct.id)
-    }
+    if (act !== 'ALL SCENES' && selectedScene && selectedScene.act !== act) setSelectedId('')
   }
 
   const actCounts = actRecords.map((act, index) => ({
@@ -1814,7 +1838,7 @@ function App({ user }: { user: { name: string; email: string } }) {
   }))
 
   return (
-    <div className={`app-shell ${showProjects || isStandalonePage ? 'app-shell-projects' : ''}`}>
+    <div className={`app-shell ${showProjects || isStandalonePage ? 'app-shell-projects' : ''} ${hasInspector ? 'app-shell-inspector' : ''}`}>
       <aside className="sidebar">
         <div className="brand-lockup">
           <div className="brand-mark"><Icon name="film" size={20} /></div>
@@ -1884,13 +1908,10 @@ function App({ user }: { user: { name: string; email: string } }) {
             <button
               key={scene.id}
               className={`scene-nav-item ${scene.id === (isCharacterOrWardrobeView ? selectedId : selectedScene?.id) ? 'selected' : ''}`}
+              aria-pressed={scene.id === selectedId}
               onClick={() => {
-                if (isCharacterOrWardrobeView && scene.id === selectedId) {
-                  setSelectedId('')
-                  return
-                }
                 if (!isCharacterOrWardrobeView) setStoryboardView('grid')
-                setSelectedId(scene.id)
+                toggleSelectedId(scene.id)
               }}
             >
               <span className="scene-nav-number">{String(scene.position + 1).padStart(2, '0')}</span>
@@ -1910,7 +1931,6 @@ function App({ user }: { user: { name: string; email: string } }) {
         </div>
       </aside>
 
-      <main className="workspace">
         <header className="topbar">
           <div className="breadcrumb">
             {route.page === 'profile' || route.page === 'settings'
@@ -2014,6 +2034,7 @@ function App({ user }: { user: { name: string; email: string } }) {
           </div>
         </header>
 
+      <main className="workspace">
         {isStandalonePage ? (
           <div className="workspace-scroll">
             {route.page === 'settings' && (
@@ -2322,7 +2343,8 @@ function App({ user }: { user: { name: string; email: string } }) {
               <button
                 className={`scene-card ${scene.id === selectedScene?.id ? 'scene-card-selected' : ''}`}
                 key={scene.id}
-                onClick={() => setSelectedId(scene.id)}
+                aria-pressed={scene.id === selectedId}
+                onClick={() => toggleSelectedId(scene.id)}
               >
                 <div className="scene-card-image">
                   <Photo src={scene.imageUrl} alt={`${scene.location} visual reference`} />
@@ -2789,18 +2811,17 @@ function App({ user }: { user: { name: string; email: string } }) {
           </section>
         </div>
       )}
-      {showAssistant && aiSettings?.verified && !isStandalonePage && (!route.projectId ? (
-        <AssistantPanel key="workspace" screen={assistantScreen} onClose={() => setShowAssistant(false)} onCreateProject={createScriptFromAssistant} />
+      {showAssistant && aiSettings?.verified && !isStandalonePage && aiContext
+        && aiContext.projectId === route.projectId && aiContext.episodeId === route.episodeId
+        && (!route.projectId ? (
+        <AssistantPanel key="workspace" context={aiContext} onClose={() => setShowAssistant(false)} onCreateProject={createScriptFromAssistant} />
       ) : script && (
         <AssistantPanel
           key={script.id}
-          scriptId={script.id}
-          episodeId={route.episodeId || undefined}
-          screen={assistantScreen}
-          sceneId={assistantScene?.id}
-          sceneTitle={assistantScene?.title}
+          context={aiContext}
           onClose={() => setShowAssistant(false)}
           onUseLogline={(text) => updateScript({ logline: text })}
+          onUseTitle={(text) => updateScript({ title: text })}
           onSetSceneAction={assistantScene ? (text, mode) => updateScene(assistantScene.id, {
             action: mode === 'append' && assistantScene.action.trim() ? `${assistantScene.action.trimEnd()}\n\n${text}` : text,
           }) : undefined}

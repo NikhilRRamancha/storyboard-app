@@ -20,6 +20,26 @@ const postSchema = z.object({
   screen: z.enum(assistantScreens).optional(),
   message: z.string().trim().min(1).max(4000),
   history: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(8000) })).max(historyLimit).default([]),
+  liveContext: z.object({
+    title: z.string().max(200),
+    logline: z.string().max(10000),
+    scene: z.object({
+      id: z.string().uuid(),
+      title: z.string().max(200),
+      location: z.string().max(500),
+      locationDescription: z.string().max(1000),
+      action: z.string().max(1500),
+      emotion: z.string().max(300),
+      shot: z.string().max(500),
+      props: z.array(z.string().max(200)).max(30),
+      dialogue: z.array(z.object({
+        speaker: z.string().max(120),
+        line: z.string().max(200),
+        delivery: z.string().max(200),
+        extension: z.string().max(100),
+      })).max(40),
+    }).optional(),
+  }).optional(),
   draft: z.object({
     selectedLogline: z.string().max(10000),
     selectedTitle: z.string().max(200),
@@ -41,13 +61,14 @@ const postSchema = z.object({
 })
 
 const systemPrompt = `You are a screenwriting partner inside a storyboard app. Help the writer with scene ideas, loglines, dialogue, and whole-script outlines.
-Be concrete and concise. Use screenplay conventions (ALL-CAPS character names, present tense action).
-When you propose text the writer may want to paste into the project, put each ready-to-use piece in its own fenced block tagged with one of: logline, action, dialogue, outline. Example:
+Be a collaborative screenwriter, story consultant, and visual storytelling partner. Be concrete and concise, and suggest the next useful creative step. Use screenplay conventions (ALL-CAPS character names, present tense action).
+Offer no more than five suggestions or generated options at a time.
+When you propose text the writer may want to use in the project, put each ready-to-use piece in its own fenced block tagged with one of: title, logline, action, dialogue, outline. Use title for titles, never logline. Example:
 \`\`\`logline
 A retired safecracker must break into the prison that holds her daughter.
 \`\`\`
 Keep any other commentary outside the fences and short. Do not expose chain-of-thought, analysis, planning notes, or closing think tags.
-When asked for several ideas, complete every requested idea and never stop partway through a fenced block.
+When asked for several ideas, provide up to five complete ideas and never stop partway through a fenced block.
 Never invent facts that contradict the project context. Preserve established character names, relationships, motivations, locations, timeline, props, and unresolved scene outcomes.`
 
 function clip(value: string, max: number) {
@@ -64,7 +85,7 @@ async function buildWorkspaceContext(userId: string) {
   ].join('\n')
 }
 
-async function buildContext(userId: string, scriptId: string, episodeId?: string, sceneId?: string) {
+async function buildContext(userId: string, scriptId: string, episodeId?: string, sceneId?: string, liveContext?: z.infer<typeof postSchema>['liveContext']) {
   const script = await getFullScript(userId, scriptId, episodeId)
   if (!script) return null
   const db = getDatabase()
@@ -78,25 +99,37 @@ async function buildContext(userId: string, scriptId: string, episodeId?: string
   const episode = script.episodes.find((item) => item.id === episodeId)
   const lines = [
     'Story bible:',
-    `Title: ${script.title}`,
+    `Title: ${liveContext?.title ?? script.title}`,
     `Type: ${script.projectType}`,
     ...(episode ? [`Episode: ${episode.title}${episode.subtitle ? ` — ${episode.subtitle}` : ''}`] : []),
     ...(script.projectType === 'drama' && !episodeId
       ? [`Episodes: ${script.episodes.map((item) => `${item.title}${item.subtitle ? ` — ${item.subtitle}` : ''}`).join('; ') || '(none)'}`]
       : []),
-    `Logline: ${script.logline || '(none yet)'}`,
+    `Logline: ${(liveContext?.logline ?? script.logline) || '(none yet)'}`,
     `Characters (${cast.length}): ${cast.map((c) => `${c.name} (${c.category}${c.description ? `: ${clip(c.description, 120)}` : ''})`).join('; ') || '(none)'}`,
     `Outline (${scenes.length} scenes):`,
-    ...scenes.slice(0, outlineLimit).map(({ act, scene }, index) => `${index + 1}. [${act}] ${scene.title}${scene.location ? ` @ ${scene.location}` : ''}${scene.setting || scene.timeOfDay ? ` (${[scene.setting, scene.timeOfDay].filter(Boolean).join(' ')})` : ''}${scene.action ? ` — ${clip(scene.action, 140)}` : ''}`),
+    ...scenes.slice(0, outlineLimit).map(({ act, scene }, index) => {
+      const live = liveContext?.scene?.id === scene.id ? liveContext.scene : undefined
+      const title = live?.title ?? scene.title
+      const location = live?.location ?? scene.location
+      const action = live?.action ?? scene.action
+      return `${index + 1}. [${act}] ${title}${location ? ` @ ${location}` : ''}${scene.setting || scene.timeOfDay ? ` (${[scene.setting, scene.timeOfDay].filter(Boolean).join(' ')})` : ''}${action ? ` — ${clip(action, 140)}` : ''}`
+    }),
     ...(scenes.length > outlineLimit ? [`…and ${scenes.length - outlineLimit} more scenes`] : []),
   ]
   if (current) {
+    const live = liveContext?.scene?.id === current.id ? liveContext.scene : undefined
     lines.push(
       '',
-      `Currently selected scene: ${current.title}`,
-      `Action: ${clip(current.action, 1500) || '(empty)'}`,
+      `Currently selected scene: ${live?.title ?? current.title}`,
+      `Location: ${live?.location ?? current.location}`,
+      `Location details: ${clip(live?.locationDescription ?? current.locationDescription, 1000) || '(none)'}`,
+      `Emotion: ${clip(live?.emotion ?? current.emotion, 300) || '(none)'}`,
+      `Shot: ${clip(live?.shot ?? current.shot, 500) || '(none)'}`,
+      `Props: ${(live?.props ?? current.props).slice(0, 30).map((prop) => clip(prop, 200)).join(', ') || '(none)'}`,
+      `Action: ${clip(live?.action ?? current.action, 1500) || '(empty)'}`,
       'Dialogue:',
-      ...current.dialogueCues.slice(0, 40).map((cue) => `${cue.speaker}${cue.extension ? ` (${cue.extension})` : ''}: ${cue.delivery ? `${cue.delivery} ` : ''}${clip(cue.line, 200)}`),
+      ...(live?.dialogue ?? current.dialogueCues.slice(0, 40)).map((cue) => `${cue.speaker}${cue.extension ? ` (${cue.extension})` : ''}: ${cue.delivery ? `${cue.delivery} ` : ''}${clip(cue.line, 200)}`),
     )
   }
   return lines.join('\n')
@@ -125,9 +158,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const configs = await getAiConfigs(userId)
     if (configs.length === 0) return res.status(503).json({ error: notConfiguredMessage })
 
-    const { scriptId, episodeId, sceneId, screen, message, history: clientHistory, draft } = postSchema.parse(req.body)
+    const { scriptId, episodeId, sceneId, screen, message, history: clientHistory, draft, liveContext } = postSchema.parse(req.body)
     if (!scriptId && (episodeId || sceneId)) return res.status(400).json({ error: 'A script ID is required for an episode or scene.' })
-    const context = scriptId ? await buildContext(userId, scriptId, episodeId, sceneId) : `${await buildWorkspaceContext(userId)}${draft
+    if ((!scriptId && liveContext) || (liveContext?.scene && liveContext.scene.id !== sceneId)) {
+      return res.status(400).json({ error: 'Live context must match the selected project and scene.' })
+    }
+    const context = scriptId ? await buildContext(userId, scriptId, episodeId, sceneId, liveContext) : `${await buildWorkspaceContext(userId)}${draft
       ? `\n\nActive idea draft:\nSelected title: ${draft.selectedTitle || '(open)'}\nSelected logline: ${draft.selectedLogline}\nFormat: ${draft.projectType}\nProtagonist: ${draft.protagonist || '(open)'}\nGoal: ${draft.goal || '(open)'}\nOpposition: ${draft.opposition || '(open)'}\nStakes: ${draft.stakes || '(open)'}\nThemes: ${draft.themes.join(', ') || '(open)'}\nOutline: ${JSON.stringify(draft.acts)}`
       : ''}`
     if (!context) return res.status(404).json({ error: 'Script, episode, or scene not found.' })

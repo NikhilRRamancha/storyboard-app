@@ -3,6 +3,7 @@ import test from 'node:test'
 import { QueryClient } from '@tanstack/react-query'
 import { characterKeys, hasImportedResult, mergeScriptRefresh, scriptKeys } from '../src/hooks/queries'
 import { useWorkspaceStore } from '../src/stores/workspace'
+import { getConversation, useAiStore, type AiContext } from '../src/stores/ai'
 import type { ScriptRecord } from '../src/types/script'
 import type { ImportJob } from '../shared/import-jobs'
 import { assistantScreenDetails, getAssistantScreen } from '../shared/assistant-context'
@@ -85,6 +86,17 @@ test('shared selection resets between workspaces', () => {
   assert.equal(useWorkspaceStore.getState().activeSpeaker, 'ALL')
 })
 
+test('scene selection toggles off and can switch between scenes', () => {
+  useWorkspaceStore.getState().reset()
+  useWorkspaceStore.getState().toggleSelectedId('one')
+  assert.equal(useWorkspaceStore.getState().selectedId, 'one')
+  useWorkspaceStore.getState().toggleSelectedId('two')
+  assert.equal(useWorkspaceStore.getState().selectedId, 'two')
+  useWorkspaceStore.getState().toggleSelectedId('two')
+  assert.equal(useWorkspaceStore.getState().selectedId, '')
+  useWorkspaceStore.getState().reset()
+})
+
 test('assistant suggestions follow the active page and selected scene', () => {
   const base = { hasProject: true, isDramaBoard: false, view: 'grid' as const, hasScene: false }
   assert.equal(getAssistantScreen({ ...base, hasProject: false }), 'projects')
@@ -96,4 +108,97 @@ test('assistant suggestions follow the active page and selected scene', () => {
   assert.equal(getAssistantScreen({ ...base, view: 'wardrobe' }), 'wardrobe')
   assert.notDeepEqual(assistantScreenDetails.scene.starters, assistantScreenDetails.characters.starters)
   assert.match(assistantScreenDetails.wardrobe.instruction, /not included/)
+})
+
+test('AI context follows navigation and conversations remain project scoped', () => {
+  const context: AiContext = {
+    screen: 'scene', projectId: 'project', episodeId: 'episode',
+    project: script, characters: [], scene: script.acts[0].scenes[0],
+  }
+  useAiStore.getState().reset()
+  useAiStore.getState().setContext(context)
+  const generation = useAiStore.getState().generation
+  useAiStore.getState().setInput('project', generation, 'A draft question')
+  useAiStore.getState().setContext({ ...context, screen: 'characters', scene: null })
+  assert.equal(useAiStore.getState().context?.screen, 'characters')
+  assert.equal(useAiStore.getState().context?.scene, null)
+  assert.equal(getConversation(useAiStore.getState(), 'project').input, 'A draft question')
+  useAiStore.getState().setContext({ ...context, projectId: 'other', project: null, scene: null })
+  assert.equal(getConversation(useAiStore.getState(), 'other').input, '')
+  useAiStore.getState().reset()
+  useAiStore.getState().setContext({ ...context, projectId: 'other', project: null, scene: null })
+  useAiStore.getState().setInput('other', generation, 'stale')
+  assert.equal(getConversation(useAiStore.getState(), 'other').input, '')
+  useAiStore.getState().reset()
+})
+
+test('chat requests capture current editable context and do not leak late replies across resets', async () => {
+  const originalFetch = globalThis.fetch
+  let resolveResponse: ((response: Response) => void) | undefined
+  let body: Record<string, unknown> | undefined
+  globalThis.fetch = async (_input, init) => {
+    body = JSON.parse(String(init?.body)) as Record<string, unknown>
+    return new Promise<Response>((resolve) => { resolveResponse = resolve })
+  }
+  try {
+    const project = structuredClone(script)
+    project.title = 'Unsaved title'
+    project.acts[0].scenes[0].action = 'Unsaved action'
+    const context: AiContext = {
+      screen: 'scene', projectId: 'project', episodeId: 'episode',
+      project, characters: [], scene: project.acts[0].scenes[0],
+    }
+    useAiStore.getState().reset()
+    useAiStore.getState().setContext(context)
+    const generation = useAiStore.getState().generation
+    const pending = useAiStore.getState().sendChat(context, generation, 'What next?')
+    assert.equal(body?.screen, 'scene')
+    assert.equal(body?.episodeId, 'episode')
+    assert.deepEqual(body?.liveContext, {
+      title: 'Unsaved title', logline: '',
+      scene: {
+        id: 'scene', title: 'Scene', location: '', locationDescription: '', action: 'Unsaved action',
+        emotion: '', shot: '', props: [],
+        dialogue: [{ speaker: 'A', line: 'Saved line', delivery: '', extension: '' }],
+      },
+    })
+
+    useAiStore.getState().reset()
+    useAiStore.getState().setContext(context)
+    assert.ok(resolveResponse)
+    resolveResponse(new Response(JSON.stringify([{ id: 'reply', role: 'assistant', content: 'Hello' }]), { status: 200 }))
+    await assert.rejects(pending, /workspace is no longer available/)
+    assert.deepEqual(getConversation(useAiStore.getState(), 'project').messages, [])
+  } finally {
+    globalThis.fetch = originalFetch
+    useAiStore.getState().reset()
+  }
+})
+
+test('chat requests use the latest page and append to the matching conversation', async () => {
+  const originalFetch = globalThis.fetch
+  let body: Record<string, unknown> | undefined
+  globalThis.fetch = async (_input, init) => {
+    body = JSON.parse(String(init?.body)) as Record<string, unknown>
+    return new Response(JSON.stringify([
+      { id: 'question', role: 'user', content: 'Ideas?' },
+      { id: 'answer', role: 'assistant', content: 'Try a rivalry.' },
+    ]), { status: 200 })
+  }
+  try {
+    useAiStore.getState().reset()
+    const context: AiContext = {
+      screen: 'characters', projectId: 'project', episodeId: 'episode',
+      project: script, characters: [], scene: null,
+    }
+    useAiStore.getState().setContext(context)
+    await useAiStore.getState().sendChat(context, useAiStore.getState().generation, 'Ideas?')
+    assert.equal(body?.screen, 'characters')
+    assert.equal(body?.sceneId, undefined)
+    assert.equal(getConversation(useAiStore.getState(), 'project').messages.at(-1)?.content, 'Try a rivalry.')
+    assert.deepEqual(getConversation(useAiStore.getState(), 'other').messages, [])
+  } finally {
+    globalThis.fetch = originalFetch
+    useAiStore.getState().reset()
+  }
 })

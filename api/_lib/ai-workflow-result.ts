@@ -18,7 +18,7 @@ const resultSchema = z.discriminatedUnion('action', [
       prompt: z.string().min(1).max(500),
     })).min(2).max(4),
   }),
-  z.object({ action: z.literal('titles'), options: z.array(z.string().min(1).max(200)).min(3).max(8) }),
+  z.object({ action: z.literal('titles'), options: z.array(z.string().min(1).max(200)).min(3).max(5) }),
   z.object({
     action: z.literal('foundation'),
     protagonist: z.string().max(1000),
@@ -46,7 +46,7 @@ const resultSchema = z.discriminatedUnion('action', [
       title: z.string().min(1).max(200),
       goal: z.string().min(1).max(1000),
       action: z.string().max(10000),
-    })).min(3).max(8),
+    })).min(3).max(5),
   }),
   z.object({
     action: z.literal('expand-scene'),
@@ -57,7 +57,7 @@ const resultSchema = z.discriminatedUnion('action', [
       line: z.string().min(1).max(10000),
     })).max(20),
   }),
-  z.object({ action: z.literal('logline-variants'), options: z.array(z.string().min(1).max(10000)).min(3).max(8) }),
+  z.object({ action: z.literal('logline-variants'), options: z.array(z.string().min(1).max(10000)).min(3).max(5) }),
 ])
 
 function extractJson(content: string) {

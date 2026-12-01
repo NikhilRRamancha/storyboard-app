@@ -57,3 +57,9 @@ test('rejects unusable follow-up suggestions from the model', () => {
     steps: [{ label: '', prompt: 'What next?' }, { label: 'More', prompt: 'Why?' }],
   })))
 })
+
+test('rejects more than five generated creative options', () => {
+  assert.throws(() => parseWorkflowResult('titles', JSON.stringify({
+    action: 'titles', options: ['One', 'Two', 'Three', 'Four', 'Five', 'Six'],
+  })))
+})

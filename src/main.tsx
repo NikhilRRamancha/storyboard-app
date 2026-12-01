@@ -5,6 +5,7 @@ import './index.css'
 import App from './App.tsx'
 import { authClient } from './lib/auth-client'
 import { useWorkspaceStore } from './stores/workspace'
+import { useAiStore } from './stores/ai'
 
 function AuthScreen() {
   const [isRegistering, setIsRegistering] = useState(false)
@@ -105,7 +106,10 @@ function Workspace({ user }: { user: { name: string; email: string } }) {
       queries: { staleTime: Infinity, gcTime: Infinity, retry: false },
     },
   }))
-  useEffect(() => () => useWorkspaceStore.getState().reset(), [])
+  useEffect(() => () => {
+    useWorkspaceStore.getState().reset()
+    useAiStore.getState().reset()
+  }, [])
 
   return <QueryClientProvider client={queryClient}><App user={user} /></QueryClientProvider>
 }

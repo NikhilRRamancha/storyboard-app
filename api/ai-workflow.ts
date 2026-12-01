@@ -72,7 +72,7 @@ function taskPrompt(action: z.infer<typeof requestSchema>['action'], scene?: z.i
     titles: '{"action":"titles","options":["title"]}. Return 5 distinct, memorable titles. Do not rename the premise.',
     foundation: '{"action":"foundation","protagonist":"","goal":"","opposition":"","stakes":"","themes":[""],"questions":[""]}. Propose a useful foundation and 3 questions for the writer to decide.',
     outline: '{"action":"outline","acts":[{"title":"","purpose":"","scenes":[{"title":"","goal":"","durationSeconds":720}]}]}. Suggest a complete basic act/beat structure with concise scene purposes. Follow any explicit requested scene count and total duration exactly; distribute the total seconds across the scenes. If the writer requests a specific number of scenes or runtime, that request overrides the usual act format.',
-    'scene-options': '{"action":"scene-options","scenes":[{"title":"","goal":"","action":""}]}. Suggest 4-6 distinct, concrete scene options based on the next gap in the outline.',
+    'scene-options': '{"action":"scene-options","scenes":[{"title":"","goal":"","action":""}]}. Suggest 4-5 distinct, concrete scene options based on the next gap in the outline.',
     'expand-scene': `{"action":"expand-scene","title":"","screenplayAction":"","dialogue":[{"speaker":"","line":""}]}. Expand this selected scene in present-tense screenplay prose. Selected scene: ${JSON.stringify(scene)}`,
     'logline-variants': '{"action":"logline-variants","options":[""]}. Return 5 concise variants with a protagonist, active goal, opposition, and stakes.',
   }
