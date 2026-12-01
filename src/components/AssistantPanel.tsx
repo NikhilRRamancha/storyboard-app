@@ -2,8 +2,11 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { apiRequest } from '../lib/api'
 import { FormTextarea } from './FormControls'
 import { assistantScreenDetails, type AssistantScreen } from '../../shared/assistant-context'
+import { assistantScopeRefusal } from '../../shared/assistant-scope'
 import { aiScope, getConversation, useAiStore, type AiContext, type ChatMessage } from '../stores/ai'
-import { isTitleRequest, splitAssistantMessage, type SuggestionKind } from '../lib/assistant-suggestions'
+import { isTitleRequest, removeTitleSuggestions, splitAssistantMessage, type SuggestionKind } from '../lib/assistant-suggestions'
+import type { SceneDraft } from '../lib/assistant-blocks'
+import { AssistantSceneBlock, isSceneBlockKind, type AssistantSceneApi } from './AssistantSceneBlock'
 
 type NextStep = { label: string; prompt: string }
 type DraftScene = { id: string; title: string; goal: string; action: string; durationSeconds?: number }
@@ -43,6 +46,7 @@ type AssistantPanelProps = {
   onUseLogline?: (text: string) => void
   onUseTitle?: (text: string) => void
   onSetSceneAction?: (text: string, mode: 'replace' | 'append') => void
+  sceneApi?: AssistantSceneApi
   onCreateProject?: (project: {
     title: string
     logline: string
@@ -140,7 +144,7 @@ function Suggestion({ kind, text, disabled, onUseLogline, onUseTitle, onSetScene
   )
 }
 
-export function AssistantPanel({ context, onClose, onUseLogline, onUseTitle, onSetSceneAction, onCreateProject }: AssistantPanelProps) {
+export function AssistantPanel({ context, onClose, onUseLogline, onUseTitle, onSetSceneAction, onCreateProject, sceneApi }: AssistantPanelProps) {
   const { screen } = context
   const scriptId = context.projectId || undefined
   const sceneId = context.scene?.id
@@ -290,7 +294,15 @@ export function AssistantPanel({ context, onClose, onUseLogline, onUseTitle, onS
     setError('')
     try {
       const next = { ...draft, selectedTitle: title, awaitingTitleSelection: false, titles: Array.from(new Set([...draft.titles, title])) }
-      await commitDraft({ ...next, nextSteps: [] })
+      const selectedMessage: ChatMessage = {
+        id: crypto.randomUUID(),
+        role: 'assistant',
+        content: `Selected title:\n\n“${title}”\n\nAsk me what you would like to develop next.`,
+      }
+      const nextMessages = [...removeTitleSuggestions(messages), selectedMessage].slice(-50)
+      setMessages(nextMessages)
+      setInput('')
+      await commitDraft({ ...next, messages: nextMessages.map(({ role, content }) => ({ role, content })), nextSteps: [] })
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Could not select the title.')
     } finally {
@@ -298,8 +310,8 @@ export function AssistantPanel({ context, onClose, onUseLogline, onUseTitle, onS
     }
   }
 
-  const developFoundation = async () => {
-    const result = await runWorkflow('foundation')
+  const developFoundation = async (note?: string) => {
+    const result = await runWorkflow('foundation', draft, { note })
     if (result.action !== 'foundation') return
     await commitDraft({
       stage: 'foundation',
@@ -387,7 +399,7 @@ export function AssistantPanel({ context, onClose, onUseLogline, onUseTitle, onS
           return
         }
         if (draft.selectedLogline && /\b(foundation|protagonist|stakes|story|conflict|motivation)\b/.test(lower)) {
-          await developFoundation()
+          await developFoundation(message)
           await recordWorkflowMessages(message, 'I shaped the protagonist, goal, opposition, stakes, and themes. Tell me how you would like to develop them or structure the scenes.')
           setInput('')
           return
@@ -400,17 +412,38 @@ export function AssistantPanel({ context, onClose, onUseLogline, onUseTitle, onS
       if (!scriptId) {
         const nextMessages = [...messages, ...added].slice(-50).map(({ role, content }) => ({ role, content }))
         await commitDraft({
-          originalPrompt: draft.originalPrompt || message,
+          originalPrompt: draft.originalPrompt || (added.some((item) => item.content === assistantScopeRefusal) ? '' : message),
           messages: nextMessages,
           nextSteps: [],
         })
       }
       if (!added.some((item) => item.role === 'assistant')) throw new Error('The assistant did not return an answer.')
     } catch (requestError) {
+      if (requestError instanceof Error && requestError.message === assistantScopeRefusal && !scriptId) {
+        setWorkflowError('')
+        try {
+          await recordWorkflowMessages(message, assistantScopeRefusal)
+          setInput('')
+        } catch (saveError) {
+          setError(saveError instanceof Error ? saveError.message : 'Could not save the conversation.')
+        }
+        return
+      }
       setError(requestError instanceof Error ? requestError.message : 'Could not reach the assistant.')
     } finally {
       setIsSending(false)
     }
+  }
+
+  const createSceneFromMessage = async (messageId: string, sceneDraft: SceneDraft, api: AssistantSceneApi) => {
+    const result = await api.createScene(sceneDraft)
+    setMessages((current) => current.map((item) => item.id === messageId ? { ...item, createdSceneId: result.id } : item))
+    try {
+      await apiRequest(`/api/chat?id=${encodeURIComponent(messageId)}`, { method: 'PATCH', body: JSON.stringify({ createdSceneId: result.id }) })
+    } catch {
+      return { ...result, warning: [result.warning, 'The scene was created, but I could not save it to my memory.'].filter(Boolean).join(' ') }
+    }
+    return result
   }
 
   const submit = (event: FormEvent) => {
@@ -441,6 +474,9 @@ export function AssistantPanel({ context, onClose, onUseLogline, onUseTitle, onS
     }
   }
 
+  const showTitleOptions = draft.titles.length > 0 && (draft.awaitingTitleSelection ?? !draft.selectedTitle)
+  const showFoundation = Boolean(draft.protagonist || draft.goal || draft.opposition || draft.stakes || draft.themes.length > 0)
+
   return (
     <aside className="assistant-panel" aria-label="Writing assistant">
       <header className="assistant-header">
@@ -467,13 +503,15 @@ export function AssistantPanel({ context, onClose, onUseLogline, onUseTitle, onS
               ? <p>{message.content}</p>
               : splitAssistantMessage(message.content, messages.slice(0, messageIndex).findLast((item) => item.role === 'user')?.content).map((segment, index) => segment.type === 'text'
                 ? <p key={index}>{segment.text.trim()}</p>
+                : segment.type === 'suggestion' && sceneApi && isSceneBlockKind(segment.kind)
+                  ? <AssistantSceneBlock key={index} kind={segment.kind} text={segment.text} disabled={isSending || workflowBusy || !historyLoaded} activeSceneId={sceneId} createdSceneId={message.createdSceneId} sceneApi={sceneApi} onCreateScene={(sceneDraft) => createSceneFromMessage(message.id, sceneDraft, sceneApi)} />
                   : <Suggestion key={index} kind={segment.kind} text={segment.text} disabled={isSending || workflowBusy || !draftLoaded || !historyLoaded} onUseLogline={onUseLogline} onUseTitle={onUseTitle} onSetSceneAction={sceneId ? onSetSceneAction : undefined} onSelectLogline={scriptId ? undefined : (logline) => void selectLogline(logline)} onSelectTitle={scriptId ? undefined : (title) => void selectTitle(title)} />)}
           </div>
         ))}
         {isSending && <div className="assistant-message assistant-assistant"><p>Thinking…</p></div>}
-        {(draft.selectedLogline || draft.selectedTitle || draft.titles.length > 0) && (
+        {(showTitleOptions || showFoundation || draft.acts.length > 0) && (
           <div className="assistant-message assistant-assistant assistant-development">
-            {draft.titles.length > 0 && (draft.awaitingTitleSelection ?? !draft.selectedTitle) && (
+            {showTitleOptions && (
               <div className="assistant-options">
                 <span>Title suggestions</span>
                 {draft.titles.slice(0, 5).map((title) => (
@@ -481,10 +519,7 @@ export function AssistantPanel({ context, onClose, onUseLogline, onUseTitle, onS
                 ))}
               </div>
             )}
-            {draft.selectedTitle && (
-              <p className="assistant-selected-title"><span>Selected title</span> {draft.selectedTitle}</p>
-            )}
-            {(draft.protagonist || draft.goal || draft.opposition || draft.stakes || draft.themes.length > 0) && (
+            {showFoundation && (
               <div className="assistant-foundation">
                 <span>Story foundation</span>
                 {draft.protagonist && <p><strong>Protagonist:</strong> {draft.protagonist}</p>}
@@ -542,7 +577,7 @@ export function AssistantPanel({ context, onClose, onUseLogline, onUseTitle, onS
             if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void send(input) }
           }}
         />
-        <button type="submit" className="button button-primary" disabled={isSending || workflowBusy || !draftLoaded || !historyLoaded || !input.trim()}>Send</button>
+        <button type="submit" className="button button-primary" disabled={isSending || workflowBusy || !draftLoaded || !historyLoaded || !input.trim()} aria-busy={isSending}>{isSending ? 'Thinking…' : 'Send'}</button>
       </form>
     </aside>
   )

@@ -7,15 +7,22 @@ import { getConversation, useAiStore, type AiContext } from '../src/stores/ai'
 import type { ScriptRecord } from '../src/types/script'
 import type { ImportJob } from '../shared/import-jobs'
 import { assistantScreenDetails, getAssistantScreen } from '../shared/assistant-context'
+import { createSceneSchema, createScriptSchema, updateSceneSchema, updateScriptSchema } from '../api/_lib/validation'
+import { cameraOptions, lensOptions, pictureOptions } from '../shared/shooting-options'
+import { updateScriptScene } from '../src/lib/script-scenes'
+import { characterHasDialogue, resolveSpeakerCharacter } from '../src/lib/sceneCharacters'
+import type { CharacterRecord } from '../src/types/script'
+import { imageContentTypes, UploadRequestError, validateUploadHeaders } from '../api/_lib/upload'
+import { dialogueCharacterIds } from '../shared/dialogue-characters'
 
 const script: ScriptRecord = {
   id: 'project', ownerUserId: 'owner', title: 'Saved', logline: '', projectType: 'drama',
-  runtimeSeconds: 3600, episodes: [],
+  runtimeSeconds: 3600, camera: '', lens: '', pictureFormat: '', episodes: [],
   acts: [{
     id: 'act', scriptId: 'project', episodeId: 'episode', title: 'Act I', position: 0,
     scenes: [{
       id: 'scene', actId: 'act', position: 0, startSeconds: 0, durationSeconds: 60,
-      title: 'Scene', location: '', locationDescription: '', action: '', emotion: '', shot: '',
+      title: 'Scene', location: '', locationDescription: '', action: '', emotion: '', shot: '', camera: '',
       props: [], imageUrl: '', dialogueCues: [{
         id: 'cue', sceneId: 'scene', position: 0, timecode: '00:00', seconds: 0,
         speaker: 'A', characterId: null, line: 'Saved line', delivery: '', audioUrl: 'old-url',
@@ -36,6 +43,77 @@ test('refreshing audio URLs preserves storyboard drafts', () => {
   assert.equal(merged.acts[0].scenes[0].dialogueCues[0].line, 'Draft line')
   assert.equal(merged.acts[0].scenes[0].dialogueCues[0].audioUrl, 'new-url')
   assert.equal(mergeScriptRefresh(undefined, fresh, { title: 'Pending' }).title, 'Pending')
+})
+
+test('scene updates affect only the targeted scene without mutating the draft', () => {
+  const second = { ...script.acts[0].scenes[0], id: 'other' }
+  const draft = { ...script, acts: [{ ...script.acts[0], scenes: [script.acts[0].scenes[0], second] }] }
+  const updated = updateScriptScene(draft, 'scene', (scene) => ({ ...scene, action: 'New action' }))
+  assert.equal(updated?.acts[0].scenes[0].action, 'New action')
+  assert.equal(draft.acts[0].scenes[0].action, '')
+  assert.equal(updated?.acts[0].scenes[1], second)
+  assert.equal(updateScriptScene(null, 'scene', (scene) => scene), null)
+})
+
+test('scene voices with linked or legacy dialogue cannot be removed', () => {
+  const character: CharacterRecord = {
+    id: 'alice', scriptId: 'project', episodeId: null, position: 0, name: 'Alice',
+    aliases: ['A'], category: 'main', gender: '', age: '', description: '', height: '',
+    build: '', mannerisms: '', photoUrl: null, voiceUrl: null,
+  }
+  const scene = script.acts[0].scenes[0]
+  assert.equal(characterHasDialogue(scene, character), true)
+  assert.equal(characterHasDialogue({ ...scene, dialogueCues: [{ ...scene.dialogueCues[0], speaker: 'Someone', characterId: 'alice' }] }, character), true)
+  assert.equal(characterHasDialogue({ ...scene, dialogueCues: [{ ...scene.dialogueCues[0], speaker: 'A', characterId: 'other' }] }, character), false)
+  assert.equal(characterHasDialogue({ ...scene, dialogueCues: [] }, character), false)
+})
+
+test('voice resolution uses character IDs, supports legacy aliases, and rejects ambiguity', () => {
+  const character: CharacterRecord = {
+    id: 'alice', scriptId: 'project', episodeId: null, position: 0, name: 'Alice',
+    aliases: ['A'], category: 'main', gender: '', age: '', description: '', height: '',
+    build: '', mannerisms: '', photoUrl: null, voiceUrl: null,
+  }
+  const scene = script.acts[0].scenes[0]
+  assert.equal(resolveSpeakerCharacter('A', [scene], [character])?.id, 'alice')
+  assert.equal(resolveSpeakerCharacter('A', [scene], []), undefined)
+  assert.throws(() => resolveSpeakerCharacter('A', [scene], [character, { ...character, id: 'other' }]), /More than one/)
+  const linked = { ...scene, dialogueCues: [{ ...scene.dialogueCues[0], characterId: 'alice' }] }
+  assert.equal(resolveSpeakerCharacter('A', [linked], [character, { ...character, id: 'other' }])?.id, 'alice')
+  assert.throws(() => resolveSpeakerCharacter('A', [linked], []), /not available/)
+})
+
+test('dialogue saves retain existing and previously speaking scene characters', () => {
+  assert.deepEqual(dialogueCharacterIds(['silent'], [{ characterId: 'old' }, { characterId: null }], [
+    { characterId: 'new' }, { characterId: 'old' },
+  ]), ['silent', 'old', 'new'])
+  assert.deepEqual(dialogueCharacterIds([], [{ characterId: 'old' }], []), ['old'])
+})
+
+test('upload header validation keeps MIME normalization and distinct errors', () => {
+  const rules = { contentTypes: imageContentTypes, limit: 4, unsupportedMessage: 'Unsupported image.', tooLargeMessage: 'Image too large.' }
+  assert.equal(validateUploadHeaders({ 'content-type': ' Image/PNG; charset=binary ', 'content-length': '4' }, rules), 'image/png')
+  assert.throws(() => validateUploadHeaders({ 'content-type': 'text/plain' }, rules),
+    (error) => error instanceof UploadRequestError && error.status === 415 && error.message === 'Unsupported image.')
+  assert.throws(() => validateUploadHeaders({ 'content-type': 'image/png', 'content-length': '5' }, rules),
+    (error) => error instanceof UploadRequestError && error.status === 413 && error.message === 'Image too large.')
+})
+
+test('shooting settings accept catalog choices and preserve inherited scene cameras', () => {
+  const projectSettings = { camera: cameraOptions[0], lens: lensOptions[0], pictureFormat: pictureOptions[0] }
+  assert.deepEqual(updateScriptSchema.parse(projectSettings), projectSettings)
+  assert.deepEqual(updateSceneSchema.parse({ camera: '' }), { camera: '' })
+  assert.equal(createSceneSchema.parse({ camera: cameraOptions[1] }).camera, cameraOptions[1])
+  assert.equal(updateSceneSchema.safeParse({ camera: 'Unknown camera' }).success, false)
+  assert.equal(updateScriptSchema.safeParse({ lens: 'Unknown lens' }).success, false)
+  assert.equal(updateScriptSchema.safeParse({ pictureFormat: '100 x 100' }).success, false)
+  assert.equal(mergeScriptRefresh(undefined, script, projectSettings).camera, cameraOptions[0])
+})
+
+test('project creation validates formats and retains the movie default', () => {
+  assert.equal(createScriptSchema.parse({ title: 'Project' }).projectType, 'movie')
+  assert.equal(createScriptSchema.parse({ title: 'Project', projectType: 'drama' }).projectType, 'drama')
+  assert.equal(createScriptSchema.safeParse({ title: 'Project', projectType: 'unknown' }).success, false)
 })
 
 test('refreshing a drama picks up imported episodes without overwriting scene drafts', () => {

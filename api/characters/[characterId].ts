@@ -1,4 +1,4 @@
-import { and, eq, isNull, ne, or, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { requireUserId } from '../_lib/auth.js'
 import { getOwnedCharacter, getOwnedEpisode, getOwnedScript } from '../_lib/access.js'
@@ -17,10 +17,29 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
     const character = await getOwnedCharacter(userId, characterId)
     if (!character) return res.status(404).json({ error: 'Character not found.' })
-    if (req.method !== 'PATCH') return methodNotAllowed(res, ['PATCH'])
+    const db = getDatabase()
+    if (req.method === 'DELETE') {
+      const cues = await db.select({
+        id: dialogueCues.id,
+        characterId: dialogueCues.characterId,
+        speaker: dialogueCues.speaker,
+      }).from(dialogueCues)
+        .innerJoin(scenes, eq(dialogueCues.sceneId, scenes.id))
+        .innerJoin(acts, eq(scenes.actId, acts.id))
+        .where(eq(acts.scriptId, character.scriptId))
+      const normalize = (value: string) => value.replace(/\(.*?\)/g, '').trim().toLowerCase()
+      const names = new Set([character.name, ...(character.aliases ?? [])].map(normalize))
+      const cueIds = cues
+        .filter((cue) => cue.characterId === characterId || (!cue.characterId && names.has(normalize(cue.speaker))))
+        .map((cue) => cue.id)
+      if (cueIds.length > 0) await db.delete(dialogueCues).where(inArray(dialogueCues.id, cueIds))
+      await db.delete(characters).where(eq(characters.id, characterId))
+      await db.update(scripts).set({ updatedAt: new Date() }).where(eq(scripts.id, character.scriptId))
+      return res.status(204).end()
+    }
+    if (req.method !== 'PATCH') return methodNotAllowed(res, ['PATCH', 'DELETE'])
 
     const input = updateCharacterSchema.parse(req.body)
-    const db = getDatabase()
     let nextEpisodeId = character.episodeId
     let nextPosition = character.position
 

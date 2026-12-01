@@ -1,0 +1,2 @@
+ALTER TABLE "chat_messages" ADD COLUMN "created_scene_id" uuid;--> statement-breakpoint
+ALTER TABLE "chat_messages" ADD CONSTRAINT "chat_messages_created_scene_id_scenes_id_fk" FOREIGN KEY ("created_scene_id") REFERENCES "public"."scenes"("id") ON DELETE set null ON UPDATE no action;

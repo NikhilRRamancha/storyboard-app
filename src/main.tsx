@@ -1,6 +1,7 @@
 import { StrictMode, useEffect, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { BrowserRouter } from 'react-router-dom'
 import './index.css'
 import App from './App.tsx'
 import { authClient } from './lib/auth-client'
@@ -111,7 +112,7 @@ function Workspace({ user }: { user: { name: string; email: string } }) {
     useAiStore.getState().reset()
   }, [])
 
-  return <QueryClientProvider client={queryClient}><App user={user} /></QueryClientProvider>
+  return <QueryClientProvider client={queryClient}><BrowserRouter><App user={user} /></BrowserRouter></QueryClientProvider>
 }
 
 function AuthenticatedApp() {

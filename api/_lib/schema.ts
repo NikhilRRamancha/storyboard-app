@@ -72,6 +72,9 @@ export const scripts = pgTable('scripts', {
   logline: text('logline').notNull().default(''),
   projectType: varchar('project_type', { length: 20 }).notNull().default('movie'),
   runtimeSeconds: integer('runtime_seconds').notNull().default(7200),
+  camera: varchar('camera', { length: 120 }).notNull().default(''),
+  lens: varchar('lens', { length: 120 }).notNull().default(''),
+  pictureFormat: varchar('picture_format', { length: 120 }).notNull().default(''),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
@@ -119,6 +122,7 @@ export const scenes = pgTable('scenes', {
   transitionOut: varchar('transition_out', { length: 60 }).notNull().default(''),
   emotion: varchar('emotion', { length: 200 }).notNull().default(''),
   shot: varchar('shot', { length: 200 }).notNull().default(''),
+  camera: varchar('camera', { length: 120 }).notNull().default(''),
   props: jsonb('props').$type<string[]>().notNull().default([]),
   imageUrl: text('image_url').notNull().default(''),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -249,6 +253,7 @@ export const chatMessages = pgTable('chat_messages', {
   scriptId: uuid('script_id').notNull().references(() => scripts.id, { onDelete: 'cascade' }),
   role: varchar('role', { length: 12 }).notNull(),
   content: text('content').notNull(),
+  createdSceneId: uuid('created_scene_id').references(() => scenes.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   index('chat_messages_script_created_idx').on(table.scriptId, table.createdAt),
@@ -351,10 +356,169 @@ export const scriptImportJobs = pgTable('script_import_jobs', {
   index('script_import_jobs_user_idx').on(table.userId, table.createdAt),
 ])
 
+// Chat session management for persistent conversation history
+export const chatSessions = pgTable('chat_sessions', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  scriptId: uuid('script_id').notNull().references(() => scripts.id, { onDelete: 'cascade' }),
+  projectName: varchar('project_name', { length: 200 }).notNull(),
+  archived: boolean('archived').notNull().default(false),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('chat_sessions_user_script_idx').on(table.userId, table.scriptId),
+  index('chat_sessions_user_updated_idx').on(table.userId, table.updatedAt),
+])
+
+// Extended chat message history with metadata
+export const chatMessagesExtended = pgTable('chat_messages_extended', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  chatSessionId: uuid('chat_session_id').notNull().references(() => chatSessions.id, { onDelete: 'cascade' }),
+  role: varchar('role', { length: 12 }).notNull(),
+  content: text('content').notNull(),
+  tokens: integer('tokens'),
+  metadata: jsonb('metadata').$type<{
+    intent?: string
+    suggestions?: string[]
+    generatedEntityIds?: string[]
+    intentConfidence?: number
+  }>().notNull().default({}),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('chat_messages_extended_session_idx').on(table.chatSessionId),
+  index('chat_messages_extended_created_idx').on(table.chatSessionId, table.createdAt),
+])
+
+// Compressed conversation snapshots for context window management
+export const chatContextSnapshots = pgTable('chat_context_snapshots', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  chatSessionId: uuid('chat_session_id').notNull().references(() => chatSessions.id, { onDelete: 'cascade' }),
+  snapshotAt: timestamp('snapshot_at', { withTimezone: true }).notNull(),
+  projectContext: jsonb('project_context').$type<{
+    title: string
+    logline: string
+    genre: string
+    characters?: Record<string, unknown>
+  }>().notNull(),
+  summarizedHistory: text('summarized_history').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('chat_context_snapshots_session_idx').on(table.chatSessionId),
+])
+
+// Writing style preferences for user customization
+export const writingStylePresets = pgTable('writing_style_presets', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  scriptId: uuid('script_id').references(() => scripts.id, { onDelete: 'cascade' }),
+  name: varchar('name', { length: 120 }).notNull(),
+  description: text('description').notNull().default(''),
+  tonePreferences: jsonb('tone_preferences').$type<{
+    formal: number
+    emotional: number
+    comedic: number
+    philosophical: number
+    violent: number
+    romantic: number
+    descriptive: number
+    humor_type?: string
+  }>().notNull(),
+  pacingPreferences: jsonb('pacing_preferences').$type<{
+    scene_length: 'short' | 'medium' | 'long'
+    dialogue_ratio: number
+    action_density: number
+    description_detail: number
+    beat_frequency: 'fast' | 'medium' | 'slow' | 'varied'
+  }>().notNull(),
+  narrativeVoice: jsonb('narrative_voice').$type<{
+    perspective: string
+    focusCharacter?: string
+    thirdPerson?: boolean
+  }>().notNull().default({}),
+  characterVoiceDefaults: jsonb('character_voice_defaults').$type<Record<string, unknown>>().notNull().default({}),
+  isPublic: boolean('is_public').notNull().default(false),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('writing_style_presets_user_idx').on(table.userId),
+  index('writing_style_presets_script_idx').on(table.scriptId),
+])
+
+// Character dialogue voice profiles for consistent character speech
+export const dialogueVoiceProfiles = pgTable('dialogue_voice_profiles', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  characterId: uuid('character_id').notNull().references(() => characters.id, { onDelete: 'cascade' }),
+  vocabulary: text('vocabulary').array().notNull().default([]),
+  speechPatterns: text('speech_patterns').array().notNull().default([]),
+  emotionalMarkers: text('emotional_markers').array().notNull().default([]),
+  archetypeRoles: text('archetype_roles').array().notNull().default([]),
+  dialect: varchar('dialect', { length: 100 }).notNull().default(''),
+  age: integer('age'),
+  education: varchar('education', { length: 50 }),
+  socioeconomicClass: varchar('socioeconomic_class', { length: 100 }),
+  trainingNotes: text('training_notes').notNull().default(''),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('dialogue_voice_profiles_character_idx').on(table.characterId),
+])
+
+// AI usage analytics and performance tracking
+export const aiUsageEvents = pgTable('ai_usage_events', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  scriptId: uuid('script_id').references(() => scripts.id, { onDelete: 'set null' }),
+  eventType: varchar('event_type', { length: 50 }).notNull(),
+  model: varchar('model', { length: 100 }).notNull(),
+  inputTokens: integer('input_tokens'),
+  outputTokens: integer('output_tokens'),
+  duration: integer('duration'),
+  success: boolean('success').notNull().default(true),
+  contentLength: integer('content_length'),
+  userFeedback: integer('user_feedback'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('ai_usage_events_user_idx').on(table.userId),
+  index('ai_usage_events_script_idx').on(table.scriptId),
+  index('ai_usage_events_created_idx').on(table.createdAt),
+])
+
+// Feature adoption tracking
+export const featureAdoption = pgTable('feature_adoption', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  scriptId: uuid('script_id').references(() => scripts.id, { onDelete: 'set null' }),
+  feature: varchar('feature', { length: 100 }).notNull(),
+  adoptionDate: timestamp('adoption_date', { withTimezone: true }).notNull().defaultNow(),
+  usageCount: integer('usage_count').notNull().default(1),
+  lastUsedAt: timestamp('last_used_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('feature_adoption_user_idx').on(table.userId),
+  index('feature_adoption_feature_idx').on(table.feature),
+])
+
+// User feedback on AI-generated content
+export const userFeedback = pgTable('user_feedback', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  eventId: uuid('event_id').references(() => aiUsageEvents.id, { onDelete: 'set null' }),
+  rating: integer('rating').notNull(),
+  comment: text('comment').notNull().default(''),
+  feedbackType: varchar('feedback_type', { length: 50 }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('user_feedback_user_idx').on(table.userId),
+  index('user_feedback_event_idx').on(table.eventId),
+])
+
 export const usersRelations = relations(users, ({ many }) => ({
   scripts: many(scripts),
   sessions: many(sessions),
   accounts: many(accounts),
+  chatSessions: many(chatSessions),
+  stylePresets: many(writingStylePresets),
+  usageEvents: many(aiUsageEvents),
+  feedback: many(userFeedback),
 }))
 
 export const sessionsRelations = relations(sessions, ({ one }) => ({
@@ -433,4 +597,12 @@ export const schema = {
   sceneCharactersRelations,
   dialogueCuesRelations,
   scriptImportJobs,
+  chatSessions,
+  chatMessagesExtended,
+  chatContextSnapshots,
+  writingStylePresets,
+  dialogueVoiceProfiles,
+  aiUsageEvents,
+  featureAdoption,
+  userFeedback,
 }

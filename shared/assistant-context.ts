@@ -34,12 +34,12 @@ export const assistantScreenDetails: Record<AssistantScreen, { label: string; in
   scene: {
     label: 'Scene board',
     instruction: 'The writer is on the scene board with a scene selected.',
-    starters: ['Make the selected scene more tense', 'Suggest dialogue for the selected scene', 'What could happen in the next scene?'],
+    starters: ['Create the next scene for this story', 'Write dialogue for the selected scene', 'What could happen in the next scene?'],
   },
   timeline: {
     label: 'Conversation timeline',
-    instruction: 'The writer is viewing the conversation timeline. Only the selected scene dialogue is included in the context.',
-    starters: ['How can I write more natural dialogue for this story?', 'Suggest a compelling exchange for this story', 'How can I improve dialogue pacing?'],
+    instruction: 'The writer is viewing the conversation timeline. The full story so far, including every scene\'s voices and dialogue, is in the context.',
+    starters: ['Write a dialogue between the voices in this scene', 'Continue the conversation from the previous scene', 'Suggest a compelling exchange for this scene'],
   },
   characters: {
     label: 'Characters',

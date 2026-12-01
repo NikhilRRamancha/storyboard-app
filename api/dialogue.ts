@@ -5,8 +5,9 @@ import { getOwnedScene } from './_lib/access.js'
 import { toDialogueRecord } from './_lib/character-storage.js'
 import { getDatabase } from './_lib/db.js'
 import { getStringParam, handleApiError, methodNotAllowed } from './_lib/http.js'
-import { characters, dialogueCues, scripts } from './_lib/schema.js'
+import { characters, dialogueCues, sceneCharacters, scripts } from './_lib/schema.js'
 import { dialogueCuesSchema } from './_lib/validation.js'
+import { dialogueCharacterIds } from '../shared/dialogue-characters.js'
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const userId = await requireUserId(req, res)
@@ -58,9 +59,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const previousCues = await tx.select({
           id: dialogueCues.id,
           audioKey: dialogueCues.audioKey,
+          characterId: dialogueCues.characterId,
         }).from(dialogueCues).where(eq(dialogueCues.sceneId, sceneId))
         const audioKeys = new Map(previousCues.map((cue) => [cue.id, cue.audioKey]))
         await tx.delete(dialogueCues).where(eq(dialogueCues.sceneId, sceneId))
+        const sceneCharacterIds = dialogueCharacterIds([], cues, previousCues)
+        if (sceneCharacterIds.length > 0) {
+          await tx.insert(sceneCharacters).values(sceneCharacterIds.map((characterId) => ({ sceneId, characterId })))
+            .onConflictDoNothing()
+        }
         if (cues.length === 0) return []
         return tx.insert(dialogueCues).values(cues.map((cue, position) => ({
           ...(cue.id ? { id: cue.id } : {}),

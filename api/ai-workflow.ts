@@ -3,8 +3,10 @@ import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { requireUserId } from './_lib/auth.js'
 import { AiError, chatCompletion, getAiConfigs, notConfiguredMessage } from './_lib/ai-config.js'
 import { buildPreferenceContext } from './_lib/ai-preferences.js'
+import { isAssistantRequestInScope } from './_lib/assistant-scope.js'
 import { parseWorkflowResult, workflowActionSchema } from './_lib/ai-workflow-result.js'
 import { handleApiError, methodNotAllowed } from './_lib/http.js'
+import { assistantScopeRefusal } from '../shared/assistant-scope.js'
 
 const projectType = z.enum(['movie', 'reel', 'drama'])
 const draftSchema = z.object({
@@ -131,6 +133,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const input = requestSchema.parse(req.body)
     const configs = await getAiConfigs(userId)
     if (configs.length === 0) return res.status(503).json({ error: notConfiguredMessage })
+    if (input.note && !await isAssistantRequestInScope(configs, input.note, input.draft.selectedLogline
+      ? [{ role: 'assistant', content: `Selected story logline: ${input.draft.selectedLogline}` }]
+      : [])) {
+      return res.status(422).json({ error: assistantScopeRefusal })
+    }
     const preferences = await buildPreferenceContext(userId)
     const contract = input.action === 'outline' ? outlineContract(input.note) : ''
     const prompt = `${storyContext(input.draft)}${preferences}\n\nTask: ${taskPrompt(input.action, input.scene)}${input.note ? `\nWriter's direction: ${input.note}` : ''}${contract ? `\n${contract}` : ''}`

@@ -1,4 +1,5 @@
 import { AiSettings } from './AiSettings'
+import { Link } from 'react-router-dom'
 
 export type SettingsTab = 'general' | 'users' | 'ai'
 
@@ -15,26 +16,21 @@ export function isSettingsTab(value: string): value is SettingsTab {
 type Props = {
   tab: SettingsTab
   user: { name: string; email: string }
-  onNavigate: (path: string) => void
 }
 
-export function SettingsPage({ tab, user, onNavigate }: Props) {
+export function SettingsPage({ tab, user }: Props) {
   return (
     <div className="settings-layout">
       <nav className="settings-nav" aria-label="Settings sections">
         {tabs.map((item) => (
-          <a
+          <Link
             key={item.id}
-            href={`/settings/${item.id}`}
             className={`settings-nav-item${item.id === tab ? ' settings-nav-item-active' : ''}`}
             aria-current={item.id === tab ? 'page' : undefined}
-            onClick={(event) => {
-              event.preventDefault()
-              onNavigate(`/settings/${item.id}`)
-            }}
+            to={`/settings/${item.id}`}
           >
             {item.label}
-          </a>
+          </Link>
         ))}
       </nav>
       <div className="settings-content">

@@ -6,7 +6,7 @@ import { toCharacterRecord, uploadCharacterAsset } from '../../_lib/character-st
 import { getDatabase } from '../../_lib/db.js'
 import { getStringParam, handleApiError, methodNotAllowed } from '../../_lib/http.js'
 import { characters, scripts } from '../../_lib/schema.js'
-import { readUpload, UploadRequestError } from '../../_lib/upload.js'
+import { imageContentTypes, readUpload, UploadRequestError, validateUploadHeaders } from '../../_lib/upload.js'
 
 export const config = {
   api: { bodyParser: false },
@@ -15,7 +15,7 @@ export const config = {
 const fileTypes: Record<'photo' | 'voice', { limit: number; contentTypes: ReadonlySet<string> }> = {
   photo: {
     limit: 4 * 1024 * 1024,
-    contentTypes: new Set<string>(['image/jpeg', 'image/png', 'image/webp']),
+    contentTypes: imageContentTypes,
   },
   voice: {
     limit: 4 * 1024 * 1024,
@@ -38,15 +38,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(400).json({ error: 'Asset type must be photo or voice.' })
     }
 
-    const contentType = req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() ?? ''
     const rules = fileTypes[assetType]
-    if (!rules.contentTypes.has(contentType)) {
-      return res.status(415).json({ error: `Unsupported ${assetType} file type.` })
-    }
-    const contentLength = Number(req.headers['content-length'] ?? 0)
-    if (contentLength > rules.limit) {
-      return res.status(413).json({ error: `The ${assetType} file must be smaller than ${Math.ceil(rules.limit / 1024 / 1024)} MB.` })
-    }
+    const contentType = validateUploadHeaders(req.headers, {
+      ...rules,
+      unsupportedMessage: `Unsupported ${assetType} file type.`,
+      tooLargeMessage: `The ${assetType} file must be smaller than ${Math.ceil(rules.limit / 1024 / 1024)} MB.`,
+    })
 
     const body = await readUpload(req, rules.limit)
     const key = `characters/${character.scriptId}/${character.id}/${assetType}`

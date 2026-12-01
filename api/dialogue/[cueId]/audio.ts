@@ -6,13 +6,14 @@ import { toDialogueRecord, uploadDialogueAudio } from '../../_lib/character-stor
 import { getDatabase } from '../../_lib/db.js'
 import { getStringParam, handleApiError, methodNotAllowed } from '../../_lib/http.js'
 import { dialogueCues, scripts } from '../../_lib/schema.js'
-import { readUpload, UploadRequestError } from '../../_lib/upload.js'
+import { readUpload, UploadRequestError, validateUploadHeaders } from '../../_lib/upload.js'
 
 export const config = {
   api: { bodyParser: false },
 }
 
 const audioSizeLimit = 4 * 1024 * 1024
+const audioTypes: ReadonlySet<string> = new Set(['audio/mpeg'])
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const userId = await requireUserId(req, res)
@@ -25,14 +26,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const cue = await getOwnedDialogueCue(userId, cueId)
     if (!cue) return res.status(404).json({ error: 'Dialogue cue not found.' })
 
-    const contentType = req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() ?? ''
-    if (contentType !== 'audio/mpeg') {
-      return res.status(415).json({ error: 'Upload an MP3 audio file.' })
-    }
-    const contentLength = Number(req.headers['content-length'] ?? 0)
-    if (contentLength > audioSizeLimit) {
-      return res.status(413).json({ error: 'The MP3 file must be smaller than 4 MB.' })
-    }
+    validateUploadHeaders(req.headers, {
+      contentTypes: audioTypes,
+      limit: audioSizeLimit,
+      unsupportedMessage: 'Upload an MP3 audio file.',
+      tooLargeMessage: 'The MP3 file must be smaller than 4 MB.',
+    })
 
     const body = await readUpload(req, audioSizeLimit)
     const key = `dialogue/${cue.scriptId}/${cue.sceneId}/${cue.id}/audio.mp3`

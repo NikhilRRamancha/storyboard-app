@@ -1,3 +1,7 @@
+import type { ProjectType } from '../../shared/project-formats'
+
+export type { ProjectType } from '../../shared/project-formats'
+
 export type DialogueCueRecord = {
   id: string
   sceneId: string
@@ -26,6 +30,7 @@ export type SceneRecord = {
   action: string
   emotion: string
   shot: string
+  camera: string
   props: string[]
   imageUrl: string
   characterIds?: string[]
@@ -100,8 +105,6 @@ export type ActRecord = {
   scenes: SceneRecord[]
 }
 
-export type ProjectType = 'movie' | 'reel' | 'drama'
-
 export type EpisodeRecord = {
   id: string
   scriptId: string
@@ -119,11 +122,16 @@ export type ScriptRecord = {
   logline: string
   projectType: ProjectType
   runtimeSeconds: number
+  camera: string
+  lens: string
+  pictureFormat: string
   episodes: EpisodeRecord[]
   acts: ActRecord[]
 }
 
 export type ScriptSummary = Pick<ScriptRecord, 'id' | 'title' | 'logline' | 'projectType' | 'runtimeSeconds'>
+
+export type ScriptPatch = Partial<Pick<ScriptRecord, 'title' | 'logline' | 'runtimeSeconds' | 'camera' | 'lens' | 'pictureFormat'>>
 
 export type SceneView = SceneRecord & {
   act: string

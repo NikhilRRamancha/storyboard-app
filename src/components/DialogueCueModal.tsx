@@ -9,6 +9,7 @@ type DialogueCueModalProps = {
   episodeId?: string
   cue?: DialogueCueRecord
   onClose: () => void
+  onCharacterCreated: (scene: SceneView, character: CharacterRecord) => Promise<boolean>
   onSave: (scene: SceneView, cue: DialogueCueRecord) => Promise<DialogueCueRecord>
   onAudioUploaded: (sceneId: string, cue: DialogueCueRecord) => void
 }
@@ -21,6 +22,7 @@ export function DialogueCueModal({
   episodeId,
   cue,
   onClose,
+  onCharacterCreated,
   onSave,
   onAudioUploaded,
 }: DialogueCueModalProps) {
@@ -75,6 +77,9 @@ export function DialogueCueModal({
       setCharacterQuery(created.name)
       setIsCharacterListOpen(false)
       setActiveSuggestionIndex(-1)
+      if (!await onCharacterCreated(scene, created)) {
+        setCharacterCreateError('Character created, but could not be added to the scene. Use the character board to assign them.')
+      }
     } catch (createError) {
       setCharacterCreateError(createError instanceof Error ? createError.message : 'Character could not be added.')
     } finally {

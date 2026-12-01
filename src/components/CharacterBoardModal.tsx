@@ -1,8 +1,10 @@
 import { useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { apiRequest } from '../lib/api'
-import { getSceneCharacters } from '../lib/sceneCharacters'
+import { characterMatchesCue, getSceneCharacters } from '../lib/sceneCharacters'
 import { CharacterSceneWardrobe } from './WardrobeViews'
-import { useCharacters, useRefreshCharacters, useRefreshWardrobe } from '../hooks/queries'
+import { Icon } from './StoryboardPrimitives'
+import { characterKeys, scriptKeys, useCharacters, useRefreshCharacters, useRefreshWardrobe } from '../hooks/queries'
 import { useWorkspaceStore } from '../stores/workspace'
 import type { CharacterCategory, CharacterRecord, EpisodeRecord, SceneRecord, ScriptRecord } from '../types/script'
 
@@ -122,6 +124,83 @@ function CharacterCategorySelect({
       </select>
       {error && <small role="alert">{error}</small>}
     </label>
+  )
+}
+
+function CharacterDeleteButton({ character, script }: { character: CharacterRecord; script: ScriptRecord }) {
+  const queryClient = useQueryClient()
+  const [isDeleting, setIsDeleting] = useState(false)
+  const [isConfirming, setIsConfirming] = useState(false)
+  const [error, setError] = useState('')
+  const dialogueCount = script.acts.flatMap((act) => act.scenes)
+    .reduce((total, scene) => total + (scene.dialogueCues ?? []).filter((cue) => characterMatchesCue(character, cue)).length, 0)
+
+  const remove = async () => {
+    if (isDeleting) return
+    setIsDeleting(true)
+    setError('')
+    try {
+      await apiRequest<void>(`/api/characters/${character.id}`, { method: 'DELETE' })
+      queryClient.setQueriesData<ScriptRecord>({ queryKey: scriptKeys.details(character.scriptId) }, (current) => current && {
+        ...current,
+        acts: current.acts.map((act) => ({
+          ...act,
+          scenes: act.scenes.map((scene) => ({
+            ...scene,
+            characterIds: scene.characterIds?.filter((id) => id !== character.id),
+            dialogueCues: scene.dialogueCues.filter((cue) => !characterMatchesCue(character, cue)),
+          })),
+        })),
+      })
+      await queryClient.invalidateQueries({ queryKey: characterKeys.project(character.scriptId) })
+    } catch (deleteError) {
+      setError(deleteError instanceof Error ? deleteError.message : 'Character could not be deleted.')
+      setIsDeleting(false)
+    }
+  }
+
+  const close = () => { if (!isDeleting) { setIsConfirming(false); setError('') } }
+
+  return (
+    <>
+      <button
+        type="button"
+        className="character-delete"
+        disabled={isDeleting}
+        onClick={() => { if (dialogueCount > 0) setIsConfirming(true); else void remove() }}
+        aria-label={`Delete ${character.name}`}
+        title="Delete character"
+      >
+        <Icon name="trash" size={14} />
+      </button>
+      {error && !isConfirming && <small className="character-delete-error" role="alert">{error}</small>}
+      {isConfirming && (
+        <div
+          className="project-modal-backdrop"
+          onKeyDown={(event) => { if (event.key === 'Escape') close() }}
+          onMouseDown={(event) => { if (event.target === event.currentTarget) close() }}
+        >
+          <section className="project-modal confirm-delete-modal" role="alertdialog" aria-modal="true" aria-labelledby="confirm-delete-title" aria-describedby="confirm-delete-text">
+            <div className="project-modal-heading">
+              <div>
+                <h2 id="confirm-delete-title">Confirm Delete?</h2>
+              </div>
+              <button type="button" className="project-modal-close" aria-label="Close" onClick={close} disabled={isDeleting}>×</button>
+            </div>
+            <p id="confirm-delete-text" className="confirm-delete-text">
+              {character.name} has {dialogueCount} dialogue {dialogueCount === 1 ? 'line' : 'lines'}. Deleting this character will also delete all of their dialogue.
+            </p>
+            {error && <p className="project-modal-error" role="alert">{error}</p>}
+            <div className="project-modal-actions">
+              <button type="button" className="button button-outline" onClick={close} disabled={isDeleting} autoFocus>Cancel</button>
+              <button type="button" className="button button-primary" onClick={() => void remove()} disabled={isDeleting}>
+                {isDeleting ? 'Deleting…' : 'Delete'}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+    </>
   )
 }
 
@@ -303,6 +382,7 @@ export function CharacterListPage({
           <audio controls preload="none" src={character.voiceUrl}>Audio playback is not supported.</audio>
         </div>
       )}
+      <CharacterDeleteButton character={character} script={script} />
     </article>
   )
 

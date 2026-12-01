@@ -3,7 +3,7 @@ import { apiRequest } from '../lib/api'
 import type { CharacterRecord, SceneRecord, ScriptRecord } from '../types/script'
 import type { AssistantScreen } from '../../shared/assistant-context'
 
-export type ChatMessage = { id: string; role: 'user' | 'assistant'; content: string }
+export type ChatMessage = { id: string; role: 'user' | 'assistant'; content: string; createdSceneId?: string | null }
 export type AiContext = {
   screen: AssistantScreen
   projectId: string

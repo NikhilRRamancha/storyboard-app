@@ -207,38 +207,35 @@ select.form-control {
   font-size: 13px;
 }
 
-.project-select {
+.project-setting {
+  display: grid;
+  gap: 5px;
+  margin-top: 10px;
+  color: #9295a0;
+  font-size: 8px;
+}
+
+.project-setting select {
   width: 100%;
-  margin-top: 7px;
+  min-width: 0;
   padding: 5px 6px;
   border: 1px solid var(--line);
   border-radius: 4px;
   background: #101218;
   color: #c1c4cb;
-  font-size: 9px;
-}
-
-.project-meta {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-top: 10px;
-  color: #999eaa;
   font-size: 10px;
+  color-scheme: dark;
 }
 
-.project-create-button {
-  margin-top: 11px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: #d7b979;
-  font-size: 9px;
-  cursor: pointer;
+.project-setting select:focus-visible {
+  outline: 2px solid #d7b979;
+  outline-offset: 2px;
 }
 
-.project-create-button:hover {
-  color: #f0d7a2;
+.drama-shooting-settings .shooting-settings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 0 14px;
 }
 
 .add-act-link {
@@ -1484,6 +1481,7 @@ select.form-control {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
+  user-select: none;
 }
 
 .speaker-filter {
@@ -1509,6 +1507,15 @@ select.form-control {
 
 .speaker-tracks-heading > .speaker-filter {
   flex: 0 0 auto;
+}
+
+.speaker-legend .speaker-filter {
+  cursor: grab;
+}
+
+.speaker-legend .speaker-filter-dragging {
+  opacity: 0.6;
+  cursor: grabbing;
 }
 
 .speaker-dot {
@@ -1576,6 +1583,61 @@ select.form-control {
 .timeline-scene-selected {
   border-color: rgba(219, 184, 120, 0.46);
   background: #1b1d24;
+}
+
+.timeline-scene-voice-drop {
+  border-color: var(--amber);
+  background: #222127;
+}
+
+.scene-voices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin: 0 0 10px;
+}
+
+.scene-voices-label {
+  color: #b89a66;
+  font-size: 8px;
+  letter-spacing: 0.08em;
+}
+
+.scene-voice-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 2px 7px;
+  border: 1px solid rgba(235, 239, 247, 0.12);
+  border-radius: 4px;
+  color: #d7d4ce;
+  font-size: 9px;
+}
+
+.scene-voice-tag button {
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.scene-voices select {
+  min-height: 24px;
+  max-width: 100%;
+  border: 1px solid rgba(235, 239, 247, 0.12);
+  border-radius: 4px;
+  background: #14161c;
+  color: #d7d4ce;
+  font-size: 9px;
+}
+
+.scene-voice-error {
+  color: #efaba3;
+  font-size: 12px;
 }
 
 .timeline-time-rail {
@@ -2605,7 +2667,6 @@ select.form-control {
     padding: 0 2px 11px;
   }
 
-  .project-card,
   .sidebar-section-heading,
   .sidebar > .act-link,
   .act-nav,
@@ -3232,6 +3293,50 @@ select.form-control {
   font-size: 9px;
 }
 
+.character-delete {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(235, 239, 247, 0.55);
+  cursor: pointer;
+}
+
+.character-delete:hover:not(:disabled),
+.character-delete:focus-visible {
+  background: rgba(255, 99, 99, 0.14);
+  color: #ff7b7b;
+}
+
+.character-delete:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.confirm-delete-modal {
+  width: min(100%, 420px);
+}
+
+.confirm-delete-text {
+  margin: 0;
+  color: #c3c7d0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.character-delete-error {
+  display: block;
+  margin-top: 8px;
+  color: #ff8a8a;
+}
+
 .character-category-sections {
   display: grid;
   gap: 14px;
@@ -3267,6 +3372,7 @@ select.form-control {
 }
 
 .character-card {
+  position: relative;
   min-width: 0;
   padding: 13px;
   border: 1px solid rgba(235, 239, 247, 0.1);
@@ -3801,6 +3907,7 @@ select.form-control {
 }
 
 .scene-heading-grid select,
+.scene-camera select,
 .scene-element-row select,
 .add-prop-form select {
   box-sizing: border-box;
@@ -3822,7 +3929,13 @@ select.form-control {
   width: 100%;
 }
 
+.scene-camera select {
+  width: 100%;
+  min-width: 0;
+}
+
 .scene-heading-grid select:focus,
+.scene-camera select:focus,
 .scene-element-row select:focus,
 .add-prop-form select:focus {
   border-color: rgba(219, 184, 120, 0.53);
@@ -3834,6 +3947,7 @@ select.form-control {
 }
 
 .scene-heading-grid select option,
+.scene-camera select option,
 .scene-element-row select option,
 .add-prop-form select option {
   color: #e7e5df;
@@ -4017,21 +4131,6 @@ select.form-control {
 
 .assistant-development {
   max-width: 100%;
-}
-
-.assistant-selected-title {
-  color: var(--soft);
-  font-size: 12px;
-}
-
-.assistant-selected-title span {
-  display: block;
-  margin-bottom: 3px;
-  color: var(--amber);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 
 .assistant-user {
@@ -4242,6 +4341,56 @@ select.form-control {
 .assistant-done {
   color: var(--blue);
   font-size: 11px;
+}
+
+.assistant-scene-preview {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.assistant-scene-preview p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.assistant-scene-preview span,
+.assistant-scene-preview small {
+  color: var(--soft);
+}
+
+.scene-ai-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid rgba(219, 184, 120, 0.4);
+  border-radius: 5px;
+  background: rgba(219, 184, 120, 0.1);
+  color: var(--amber);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.scene-ai-button:hover {
+  background: rgba(219, 184, 120, 0.18);
+}
+
+.scene-ai-button:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
+
+.scene-voices .scene-ai-button {
+  margin-left: auto;
+}
+
+.assistant-form .button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .assistant-form {

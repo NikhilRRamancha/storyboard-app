@@ -58,6 +58,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         transitionOut: input.transitionOut ?? '',
         emotion: input.emotion ?? '',
         shot: input.shot ?? '',
+        camera: input.camera ?? '',
         props: input.props ?? [],
         imageUrl: input.imageUrl ?? '',
       }).returning()

@@ -5,14 +5,13 @@ import { toWardrobeRecord, uploadCharacterAsset } from '../../_lib/character-sto
 import { getDatabase } from '../../_lib/db.js'
 import { getStringParam, handleApiError, methodNotAllowed } from '../../_lib/http.js'
 import { scripts, wardrobeItems } from '../../_lib/schema.js'
-import { readUpload, UploadRequestError } from '../../_lib/upload.js'
+import { imageContentTypes, readUpload, UploadRequestError, validateUploadHeaders } from '../../_lib/upload.js'
 
 export const config = {
   api: { bodyParser: false },
 }
 
 const imageLimit = 4 * 1024 * 1024
-const imageTypes = new Set(['image/jpeg', 'image/png', 'image/webp'])
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const userId = await requireUserId(req, res)
@@ -29,11 +28,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       .limit(1)
     if (!item) return res.status(404).json({ error: 'Wardrobe item not found.' })
 
-    const contentType = req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() ?? ''
-    if (!imageTypes.has(contentType)) return res.status(415).json({ error: 'Unsupported image file type.' })
-    if (Number(req.headers['content-length'] ?? 0) > imageLimit) {
-      return res.status(413).json({ error: 'The image must be smaller than 4 MB.' })
-    }
+    const contentType = validateUploadHeaders(req.headers, {
+      contentTypes: imageContentTypes,
+      limit: imageLimit,
+      unsupportedMessage: 'Unsupported image file type.',
+      tooLargeMessage: 'The image must be smaller than 4 MB.',
+    })
 
     const body = await readUpload(req, imageLimit)
     const key = `wardrobe/${item.item.scriptId}/${item.item.id}/image`

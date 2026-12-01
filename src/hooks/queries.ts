@@ -1,9 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiRequest } from '../lib/api'
-import type { CharacterRecord, ScriptRecord, ScriptSummary, WardrobeData } from '../types/script'
+import type { CharacterRecord, ScriptPatch, ScriptRecord, ScriptSummary, WardrobeData } from '../types/script'
 import type { ImportJob } from '../../shared/import-jobs'
 
-type ScriptPatch = Partial<Pick<ScriptRecord, 'title' | 'logline' | 'runtimeSeconds'>>
 const assetRefreshInterval = 45 * 60 * 1000
 // Another tab can clear a completed job before this dashboard sees it.
 const dashboardRefreshInterval = 30 * 1000

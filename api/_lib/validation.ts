@@ -1,10 +1,12 @@
 import { z } from 'zod'
+import { cameraOptions, lensOptions, pictureOptions } from '../../shared/shooting-options.js'
+import { projectTypes } from '../../shared/project-formats.js'
 
 const nonEmptyString = (max: number) => z.string().trim().min(1).max(max)
 
 export const createScriptSchema = z.object({
   title: nonEmptyString(200),
-  projectType: z.enum(['movie', 'reel', 'drama']).default('movie'),
+  projectType: z.enum(projectTypes).default('movie'),
   logline: z.string().max(10000).optional(),
   runtimeSeconds: z.number().int().min(1).max(86400).optional(),
 })
@@ -13,6 +15,9 @@ export const updateScriptSchema = z.object({
   title: nonEmptyString(200).optional(),
   logline: z.string().max(10000).optional(),
   runtimeSeconds: z.number().int().min(1).max(86400).optional(),
+  camera: z.enum(['', ...cameraOptions]).optional(),
+  lens: z.enum(['', ...lensOptions]).optional(),
+  pictureFormat: z.enum(['', ...pictureOptions]).optional(),
 }).strict().refine((value) => Object.keys(value).length > 0, 'At least one field is required.')
 
 export const createActSchema = z.object({
@@ -112,6 +117,7 @@ const sceneFieldShape = {
   transitionOut: z.string().trim().max(60).optional(),
   emotion: z.string().max(200).optional(),
   shot: z.string().max(200).optional(),
+  camera: z.enum(['', ...cameraOptions]).optional(),
   props: z.array(z.string().trim().min(1).max(300)).max(100).optional(),
   imageUrl: z.string().max(2000).optional(),
 }
