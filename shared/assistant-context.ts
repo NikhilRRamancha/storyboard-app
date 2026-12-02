@@ -48,7 +48,7 @@ export const assistantScreenDetails: Record<AssistantScreen, { label: string; in
   },
   wardrobe: {
     label: 'Wardrobe',
-    instruction: 'The writer is viewing the wardrobe page. Wardrobe records are not included in the context; do not claim to know existing outfits.',
+    instruction: 'The writer is viewing the wardrobe page. Do not claim to know outfits not included in the context.',
     starters: ['Suggest wardrobe ideas for these characters', 'How could clothing reveal character?', 'What wardrobe continuity should I consider?'],
   },
 }

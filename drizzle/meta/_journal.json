@@ -190,6 +190,13 @@
       "when": 1796139117828,
       "tag": "0026_quick_cable",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796139117829,
+      "tag": "0030_ai_video_blueprint",
+      "breakpoints": true
     }
   ]
 }

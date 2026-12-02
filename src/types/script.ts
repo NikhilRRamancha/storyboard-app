@@ -1,4 +1,5 @@
 import type { ProjectType } from '../../shared/project-formats'
+import type { VisualBlueprint } from '../../shared/visual-blueprint'
 
 export type { ProjectType } from '../../shared/project-formats'
 
@@ -32,6 +33,7 @@ export type SceneRecord = {
   shot: string
   camera: string
   props: string[]
+  visualBlueprint?: Partial<VisualBlueprint>
   imageUrl: string
   characterIds?: string[]
   sceneNumber?: string
@@ -121,6 +123,7 @@ export type ScriptRecord = {
   title: string
   logline: string
   projectType: ProjectType
+  aiVideo?: boolean
   runtimeSeconds: number
   camera: string
   lens: string
@@ -129,7 +132,7 @@ export type ScriptRecord = {
   acts: ActRecord[]
 }
 
-export type ScriptSummary = Pick<ScriptRecord, 'id' | 'title' | 'logline' | 'projectType' | 'runtimeSeconds'>
+export type ScriptSummary = Pick<ScriptRecord, 'id' | 'title' | 'logline' | 'projectType' | 'aiVideo' | 'runtimeSeconds'>
 
 export type ScriptPatch = Partial<Pick<ScriptRecord, 'title' | 'logline' | 'runtimeSeconds' | 'camera' | 'lens' | 'pictureFormat'>>
 

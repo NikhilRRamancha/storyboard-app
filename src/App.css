@@ -2862,6 +2862,28 @@ select.form-control {
   box-shadow: 0 24px 90px rgba(0, 0, 0, 0.55);
 }
 
+.project-create-modal {
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+}
+
+.visual-blueprint {
+  margin-top: 16px;
+}
+
+.visual-blueprint summary {
+  color: var(--bright);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.visual-blueprint > p {
+  color: var(--soft);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 .project-modal-heading {
   display: flex;
   align-items: flex-start;
@@ -4419,6 +4441,14 @@ select.form-control {
 .assistant-create-project span {
   flex: 1 1 170px;
   color: var(--muted);
+  font-size: 12px;
+}
+
+.assistant-format-choice {
+  display: grid;
+  flex: 1 1 100%;
+  gap: 6px;
+  color: var(--soft);
   font-size: 12px;
 }
 

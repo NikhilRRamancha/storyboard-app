@@ -13,7 +13,7 @@ export function DramaBoardPage() {
     <div className="workspace-scroll projects-scroll">
       <section className="page-heading">
         <div>
-          <div className="eyebrow"><span className="eyebrow-line" /> DRAMA BOARD <span className="eyebrow-line" /></div>
+          <div className="eyebrow"><span className="eyebrow-line" /> DRAMA{script.aiVideo ? ' (AI)' : ''} BOARD <span className="eyebrow-line" /></div>
           <h1>{script.title}</h1>
           <p className="page-subtitle">Choose an episode storyboard or add a new {formatTime(script.runtimeSeconds)} episode.</p>
         </div>

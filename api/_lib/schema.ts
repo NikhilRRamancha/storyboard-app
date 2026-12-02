@@ -1,5 +1,6 @@
 import { relations } from 'drizzle-orm'
 import type { AssistantScreen } from '../../shared/assistant-context.js'
+import type { VisualBlueprint } from '../../shared/visual-blueprint.js'
 import {
   boolean,
   integer,
@@ -71,6 +72,7 @@ export const scripts = pgTable('scripts', {
   title: varchar('title', { length: 200 }).notNull(),
   logline: text('logline').notNull().default(''),
   projectType: varchar('project_type', { length: 20 }).notNull().default('movie'),
+  aiVideo: boolean('ai_video').notNull().default(false),
   runtimeSeconds: integer('runtime_seconds').notNull().default(7200),
   camera: varchar('camera', { length: 120 }).notNull().default(''),
   lens: varchar('lens', { length: 120 }).notNull().default(''),
@@ -124,6 +126,7 @@ export const scenes = pgTable('scenes', {
   shot: varchar('shot', { length: 200 }).notNull().default(''),
   camera: varchar('camera', { length: 120 }).notNull().default(''),
   props: jsonb('props').$type<string[]>().notNull().default([]),
+  visualBlueprint: jsonb('visual_blueprint').$type<Partial<VisualBlueprint>>().notNull().default({}),
   imageUrl: text('image_url').notNull().default(''),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),

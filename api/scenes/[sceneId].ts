@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm'
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { requireUserId } from '../_lib/auth.js'
-import { getOwnedScene } from '../_lib/access.js'
+import { getOwnedScene, getOwnedScript } from '../_lib/access.js'
 import { getDatabase } from '../_lib/db.js'
 import { getStringParam, handleApiError, methodNotAllowed } from '../_lib/http.js'
 import { scenes, scripts } from '../_lib/schema.js'
@@ -20,6 +20,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (req.method === 'PATCH') {
       const input = updateSceneSchema.parse(req.body)
+      if (input.visualBlueprint) {
+        const script = await getOwnedScript(userId, ownedScene.scriptId)
+        if (!script?.aiVideo) return res.status(400).json({ error: 'Visual blueprints are available only for AI video projects.' })
+      }
       const [updated] = await db.update(scenes)
         .set({ ...input, updatedAt: new Date() })
         .where(eq(scenes.id, sceneId))

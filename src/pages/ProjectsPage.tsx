@@ -41,7 +41,7 @@ export function ProjectsPage() {
             <article className="project-list-card" key={item.id}>
               <button className="project-list-item" onClick={() => openScript(item.id)}>
                 <span className="project-list-topline">
-                  <span>{item.projectType.toUpperCase()}</span>
+                  <span>{item.projectType.toUpperCase()}{item.aiVideo ? ' (AI)' : ''}</span>
                   <span>{item.projectType === 'drama' ? `${formatTime(item.runtimeSeconds)} / episode` : `${formatTime(item.runtimeSeconds)} runtime`}</span>
                 </span>
                 <strong>{item.title}</strong>

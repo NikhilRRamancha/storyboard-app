@@ -7,3 +7,19 @@ export const projectFormats: Record<ProjectType, { label: string; description: s
   reel: { label: 'Reel', description: 'Short-form storyboard', runtimeLabel: '2 min' },
   drama: { label: 'Drama series', description: 'A separate 60-minute storyboard for each episode', runtimeLabel: '60 min / ep' },
 }
+
+export const projectFormatOptions = projectTypes.flatMap((projectType) => [false, true].map((aiVideo) => ({
+  projectType,
+  aiVideo,
+  label: `${projectType === 'drama' ? 'Drama' : projectFormats[projectType].label}${aiVideo ? ' (AI)' : ''}`,
+  description: aiVideo ? 'AI video planning with a visual blueprint' : projectFormats[projectType].description,
+  runtimeLabel: projectFormats[projectType].runtimeLabel,
+})))
+
+export function projectFormatValue(format: { projectType: ProjectType; aiVideo: boolean }) {
+  return `${format.projectType}${format.aiVideo ? '-ai' : ''}`
+}
+
+export function projectFormatFromValue(value: string) {
+  return projectFormatOptions.find((option) => projectFormatValue(option) === value)
+}

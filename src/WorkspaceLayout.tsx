@@ -27,12 +27,9 @@ import type { ImportJob } from '../shared/import-jobs'
 import { getAssistantScreen } from '../shared/assistant-context'
 import { cameraOptions } from '../shared/shooting-options'
 import { dialogueCharacterIds } from '../shared/dialogue-characters'
-const projectTypes: ProjectType[] = ['movie', 'reel', 'drama']
-const projectFormats: Record<ProjectType, { label: string; description: string; runtimeLabel: string }> = {
-  movie: { label: 'Movie', description: 'A feature-length storyboard.', runtimeLabel: 'Feature runtime' },
-  reel: { label: 'Reel', description: 'A short-form storyboard.', runtimeLabel: 'Short-form runtime' },
-  drama: { label: 'Drama', description: 'A series organized by episodes.', runtimeLabel: 'Episode runtime' },
-}
+import { projectFormatOptions, projectFormatValue } from '../shared/project-formats'
+import { emptyVisualBlueprint, visualBlueprintFields } from '../shared/visual-blueprint'
+import { resolveAssistantCharacters } from './lib/assistant-characters'
 
 const EMPTY_ACTS: ActRecord[] = []
 const EMPTY_IMPORT_JOBS: ImportJob[] = []
@@ -160,6 +157,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
   const [newSceneTitle, setNewSceneTitle] = useState('')
   const [newSceneActId, setNewSceneActId] = useState('')
   const [newProjectType, setNewProjectType] = useState<ProjectType>('movie')
+  const [newAiVideo, setNewAiVideo] = useState(false)
   const [isCreatingProject, setIsCreatingProject] = useState(false)
   const [isCreatingEpisode, setIsCreatingEpisode] = useState(false)
   const [isCreatingScene, setIsCreatingScene] = useState(false)
@@ -785,28 +783,26 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
   const ensureCharacters = async (names: string[]) => {
     if (!script) throw new Error('Open a project first.')
     if (charactersQuery.isPending || charactersQuery.error) throw new Error('Characters are not available. Reload the page and try again.')
-    const pool = [...characters]
-    const byName = new Map<string, CharacterRecord>()
+    const key = characterKeys.list(script.id, route.episodeId)
     let created = false
-    for (const name of names) {
-      const key = name.trim().toLowerCase()
-      if (byName.has(key)) continue
-      let character = resolveSpeakerCharacter(name, scenes, pool)
-      if (!character) {
-        character = await request<CharacterRecord>('/api/characters', {
-          method: 'POST',
-          body: JSON.stringify({
-            scriptId: script.id,
-            ...(route.episodeId ? { episodeId: route.episodeId } : {}),
-            name: name.trim(),
-            category: 'background',
-          }),
-        })
-        pool.push(character)
-        created = true
-      }
-      byName.set(key, character)
-    }
+    const byName = await resolveAssistantCharacters(names, scenes, () => {
+      const current = queryClient.getQueryData<CharacterRecord[]>(key)
+      if (!current) throw new Error('Characters are not available. Reload the page and try again.')
+      return current
+    }, async (name) => {
+      const character = await request<CharacterRecord>('/api/characters', {
+        method: 'POST',
+        body: JSON.stringify({
+          scriptId: script.id,
+          ...(route.episodeId ? { episodeId: route.episodeId } : {}),
+          name,
+          category: 'background',
+        }),
+      })
+      queryClient.setQueryData<CharacterRecord[]>(key, (current = []) => [...current, character])
+      created = true
+      return character
+    })
     if (created) await queryClient.invalidateQueries({ queryKey: characterKeys.project(script.id) })
     return byName
   }
@@ -908,6 +904,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
   const openCreateProject = () => {
     setNewProjectTitle('')
     setNewProjectType('movie')
+    setNewAiVideo(false)
     setCreateProjectError('')
     setShowCreateProject(true)
   }
@@ -922,7 +919,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
     try {
       const created = await request<ScriptSummary>('/api/scripts', {
         method: 'POST',
-        body: JSON.stringify({ title, projectType: newProjectType }),
+        body: JSON.stringify({ title, projectType: newProjectType, aiVideo: newAiVideo }),
       })
       setScripts((current) => [created, ...current])
       setShowCreateProject(false)
@@ -941,6 +938,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
     title: string
     logline: string
     projectType: ProjectType
+    aiVideo: boolean
     withStarterPlan: boolean
     draftId?: string
     acts?: {
@@ -969,7 +967,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
       }
       created = await request<ScriptSummary>('/api/scripts', {
         method: 'POST',
-        body: JSON.stringify({ title: input.title, logline: input.logline, projectType: input.projectType }),
+        body: JSON.stringify({ title: input.title, logline: input.logline, projectType: input.projectType, aiVideo: input.aiVideo }),
       })
 
       let episode: EpisodeRecord | undefined
@@ -1741,6 +1739,27 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
             />
           </label>
 
+          {script?.aiVideo && (
+            <details className="visual-blueprint">
+              <summary>AI video visual blueprint</summary>
+              <p>Describe the visible details for this scene. Use Props &amp; Business and Wardrobe for objects and clothing.</p>
+              {visualBlueprintFields.map(({ key, label, placeholder }) => (
+                <label className="field-label" key={key}>
+                  {label}
+                  <textarea
+                    rows={key === 'shotBreakdown' || key === 'aiVideoPrompt' ? 4 : 2}
+                    maxLength={key === 'shotBreakdown' || key === 'aiVideoPrompt' ? 10000 : 2000}
+                    value={selectedScene.visualBlueprint?.[key] ?? ''}
+                    placeholder={placeholder}
+                    onChange={(event) => updateScene(selectedScene.id, {
+                      visualBlueprint: { ...emptyVisualBlueprint(), ...selectedScene.visualBlueprint, [key]: event.target.value },
+                    })}
+                  />
+                </label>
+              ))}
+            </details>
+          )}
+
           <div className="field-label">
             <div className="field-title-row">
               <span>SUBHEADERS, SHOTS & INTERCUTS</span>
@@ -1842,7 +1861,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
             if (event.target === event.currentTarget && !isCreatingProject) setShowCreateProject(false)
           }}
         >
-          <section className="project-modal" role="dialog" aria-modal="true" aria-labelledby="create-project-title">
+          <section className="project-modal project-create-modal" role="dialog" aria-modal="true" aria-labelledby="create-project-title">
             <div className="project-modal-heading">
               <div>
                 <span className="project-modal-kicker">START A STORYBOARD</span>
@@ -1872,14 +1891,14 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
               </label>
               <fieldset className="project-type-picker">
                 <legend>CHOOSE A FORMAT</legend>
-                {projectTypes.map((type) => (
-                  <label key={type} className={`project-type-option ${newProjectType === type ? 'project-type-option-selected' : ''}`}>
-                    <input type="radio" name="project-type" value={type} checked={newProjectType === type} onChange={() => setNewProjectType(type)} />
+                {projectFormatOptions.map((option) => (
+                  <label key={`${option.projectType}-${option.aiVideo}`} className={`project-type-option ${newProjectType === option.projectType && newAiVideo === option.aiVideo ? 'project-type-option-selected' : ''}`}>
+                    <input type="radio" name="project-type" value={projectFormatValue(option)} checked={newProjectType === option.projectType && newAiVideo === option.aiVideo} onChange={() => { setNewProjectType(option.projectType); setNewAiVideo(option.aiVideo) }} />
                     <span className="project-type-option-copy">
-                      <strong>{projectFormats[type].label}</strong>
-                      <small>{projectFormats[type].description}</small>
+                      <strong>{option.label}</strong>
+                      <small>{option.description}</small>
                     </span>
-                    <span className="project-type-runtime">{projectFormats[type].runtimeLabel}</span>
+                    <span className="project-type-runtime">{option.runtimeLabel}</span>
                   </label>
                 ))}
               </fieldset>

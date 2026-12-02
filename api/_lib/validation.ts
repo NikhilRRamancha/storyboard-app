@@ -1,12 +1,14 @@
 import { z } from 'zod'
 import { cameraOptions, lensOptions, pictureOptions } from '../../shared/shooting-options.js'
 import { projectTypes } from '../../shared/project-formats.js'
+import { visualBlueprintSchema } from '../../shared/visual-blueprint.js'
 
 const nonEmptyString = (max: number) => z.string().trim().min(1).max(max)
 
 export const createScriptSchema = z.object({
   title: nonEmptyString(200),
   projectType: z.enum(projectTypes).default('movie'),
+  aiVideo: z.boolean().default(false),
   logline: z.string().max(10000).optional(),
   runtimeSeconds: z.number().int().min(1).max(86400).optional(),
 })
@@ -119,6 +121,7 @@ const sceneFieldShape = {
   shot: z.string().max(200).optional(),
   camera: z.enum(['', ...cameraOptions]).optional(),
   props: z.array(z.string().trim().min(1).max(300)).max(100).optional(),
+  visualBlueprint: visualBlueprintSchema.optional(),
   imageUrl: z.string().max(2000).optional(),
 }
 

@@ -14,6 +14,9 @@ import { characterHasDialogue, resolveSpeakerCharacter } from '../src/lib/sceneC
 import type { CharacterRecord } from '../src/types/script'
 import { imageContentTypes, UploadRequestError, validateUploadHeaders } from '../api/_lib/upload'
 import { dialogueCharacterIds } from '../shared/dialogue-characters'
+import { resolveAssistantCharacters } from '../src/lib/assistant-characters'
+import { projectFormatFromValue, projectFormatOptions, projectFormatValue } from '../shared/project-formats'
+import { emptyVisualBlueprint, formatVisualBlueprint } from '../shared/visual-blueprint'
 
 const script: ScriptRecord = {
   id: 'project', ownerUserId: 'owner', title: 'Saved', logline: '', projectType: 'drama',
@@ -83,6 +86,25 @@ test('voice resolution uses character IDs, supports legacy aliases, and rejects 
   assert.throws(() => resolveSpeakerCharacter('A', [linked], []), /not available/)
 })
 
+test('assistant scene voices and dialogue reuse newly created characters across steps', async () => {
+  const cache: CharacterRecord[] = []
+  let created = 0
+  const create = async (name: string): Promise<CharacterRecord> => {
+    const character: CharacterRecord = {
+      id: `character-${++created}`, scriptId: 'project', episodeId: null, position: 0,
+      name, aliases: [], category: 'background', gender: '', age: '', description: '',
+      height: '', build: '', mannerisms: '', photoUrl: null, voiceUrl: null,
+    }
+    cache.push(character)
+    return character
+  }
+  const voices = await resolveAssistantCharacters(['Maya', 'MAYA'], [], () => cache, create)
+  const dialogue = await resolveAssistantCharacters(['maya', 'Bob', 'BOB'], [], () => cache, create)
+  assert.equal(created, 2)
+  assert.equal(voices.get('maya')?.id, dialogue.get('maya')?.id)
+  assert.equal(dialogue.get('bob')?.name, 'Bob')
+})
+
 test('dialogue saves retain existing and previously speaking scene characters', () => {
   assert.deepEqual(dialogueCharacterIds(['silent'], [{ characterId: 'old' }, { characterId: null }], [
     { characterId: 'new' }, { characterId: 'old' },
@@ -114,6 +136,68 @@ test('project creation validates formats and retains the movie default', () => {
   assert.equal(createScriptSchema.parse({ title: 'Project' }).projectType, 'movie')
   assert.equal(createScriptSchema.parse({ title: 'Project', projectType: 'drama' }).projectType, 'drama')
   assert.equal(createScriptSchema.safeParse({ title: 'Project', projectType: 'unknown' }).success, false)
+})
+
+test('AI project choices preserve their base format and validate the production mode', () => {
+  assert.deepEqual(projectFormatOptions.map(({ label }) => label), ['Movie', 'Movie (AI)', 'Reel', 'Reel (AI)', 'Drama', 'Drama (AI)'])
+  for (const option of projectFormatOptions) {
+    const parsed = createScriptSchema.parse({ title: 'Project', projectType: option.projectType, aiVideo: option.aiVideo })
+    assert.equal(parsed.projectType, option.projectType)
+    assert.equal(parsed.aiVideo, option.aiVideo)
+  }
+  assert.equal(createScriptSchema.parse({ title: 'Project' }).aiVideo, false)
+  assert.equal(createScriptSchema.safeParse({ title: 'Project', aiVideo: 'true' }).success, false)
+})
+
+test('assistant format values resolve to the requested base format and AI mode', () => {
+  for (const [value, projectType, aiVideo] of [
+    ['movie', 'movie', false], ['movie-ai', 'movie', true],
+    ['reel', 'reel', false], ['reel-ai', 'reel', true],
+    ['drama', 'drama', false], ['drama-ai', 'drama', true],
+  ] as const) {
+    const option = projectFormatFromValue(value)
+    assert.ok(option)
+    assert.equal(option.projectType, projectType)
+    assert.equal(option.aiVideo, aiVideo)
+    assert.equal(projectFormatValue(option), value)
+  }
+  assert.equal(projectFormatFromValue(''), undefined)
+  assert.equal(projectFormatFromValue('movie-ai-extra'), undefined)
+})
+
+test('visual blueprint validates and preserves character and shot notes', () => {
+  const blueprint = { ...emptyVisualBlueprint(), weather: 'Rain', placement: 'Maya left; Bob right', shotBreakdown: '1. Wide shot\n2. Close-up' }
+  assert.deepEqual(updateSceneSchema.parse({ visualBlueprint: blueprint }).visualBlueprint, blueprint)
+  assert.match(formatVisualBlueprint(blueprint), /Character placement: Maya left; Bob right/)
+  assert.match(formatVisualBlueprint(blueprint), /Shot breakdown: 1\. Wide shot/)
+  assert.equal(formatVisualBlueprint(emptyVisualBlueprint()), '')
+  assert.equal(updateSceneSchema.safeParse({ visualBlueprint: { weather: 'x'.repeat(2001) } }).success, false)
+  assert.equal(createSceneSchema.safeParse({ visualBlueprint: { unexpected: 'value' } }).success, false)
+})
+
+test('AI chat sends unsaved blueprint and camera only for AI projects', async () => {
+  const originalFetch = globalThis.fetch
+  let body: { liveContext?: { scene?: { visualBlueprint?: { lighting?: string }; camera?: string } } } = {}
+  globalThis.fetch = async (_input, init) => {
+    body = JSON.parse(String(init?.body))
+    return new Response('[]', { status: 200 })
+  }
+  try {
+    useAiStore.getState().reset()
+    const scene = { ...script.acts[0].scenes[0], camera: cameraOptions[0], visualBlueprint: { lighting: 'Unsaved moonlight' } }
+    const context: AiContext = { screen: 'scene', projectId: 'project', episodeId: 'episode', project: { ...script, aiVideo: true }, characters: [], scene }
+    useAiStore.getState().setContext(context)
+    await useAiStore.getState().sendChat(context, useAiStore.getState().generation, 'Describe this scene')
+    assert.equal(body.liveContext?.scene?.visualBlueprint?.lighting, 'Unsaved moonlight')
+    assert.equal(body.liveContext?.scene?.camera, cameraOptions[0])
+    const traditional = { ...context, project: script }
+    await useAiStore.getState().sendChat(traditional, useAiStore.getState().generation, 'Describe this scene')
+    assert.equal(body.liveContext?.scene?.visualBlueprint, undefined)
+    assert.equal(body.liveContext?.scene?.camera, undefined)
+  } finally {
+    globalThis.fetch = originalFetch
+    useAiStore.getState().reset()
+  }
 })
 
 test('refreshing a drama picks up imported episodes without overwriting scene drafts', () => {

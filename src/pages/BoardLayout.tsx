@@ -16,7 +16,7 @@ export function BoardLayout({ children }: { children: ReactNode }) {
               ? 'Wardrobe'
               : isDramaEpisodeView
               ? currentEpisode?.title ?? 'Episode'
-              : script?.projectType === 'reel' ? 'Reel' : 'Movie'} <span>Board</span></h1>
+              : script?.projectType === 'reel' ? 'Reel' : 'Movie'}{script?.aiVideo && view !== 'characters' && view !== 'wardrobe' ? ' (AI)' : ''} <span>Board</span></h1>
           <p className="page-subtitle">
             {view === 'characters'
               ? `Character details for ${isDramaEpisodeView ? currentEpisode?.title ?? 'this episode' : script?.title ?? 'this project'}.`

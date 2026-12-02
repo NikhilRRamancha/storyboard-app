@@ -91,6 +91,10 @@ export const useAiStore = create<AiState>((set, get) => ({
                 emotion: scene.emotion.slice(0, 300),
                 shot: scene.shot.slice(0, 500),
                 props: scene.props.slice(0, 30).map((prop) => prop.slice(0, 200)),
+                ...(project.aiVideo ? {
+                  camera: scene.camera ?? '',
+                  visualBlueprint: scene.visualBlueprint ?? {},
+                } : {}),
                 dialogue: scene.dialogueCues.slice(0, 40).map((cue) => ({
                   speaker: cue.speaker.slice(0, 120),
                   line: cue.line.slice(0, 200),

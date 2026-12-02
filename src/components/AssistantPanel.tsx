@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { apiRequest } from '../lib/api'
-import { FormTextarea } from './FormControls'
+import { FormSelect, FormTextarea } from './FormControls'
 import { assistantScreenDetails, type AssistantScreen } from '../../shared/assistant-context'
 import { assistantScopeRefusal } from '../../shared/assistant-scope'
+import { projectFormatFromValue, projectFormatOptions, projectFormatValue, type ProjectType } from '../../shared/project-formats'
 import { aiScope, getConversation, useAiStore, type AiContext, type ChatMessage } from '../stores/ai'
 import { isTitleRequest, removeTitleSuggestions, splitAssistantMessage, type SuggestionKind } from '../lib/assistant-suggestions'
 import type { SceneDraft } from '../lib/assistant-blocks'
@@ -14,7 +15,7 @@ type DraftAct = { id: string; title: string; scenes: DraftScene[] }
 type AssistantDraft = {
   stage: 'idea' | 'foundation' | 'outline' | 'scenes'
   originalPrompt: string
-  projectType: 'movie' | 'reel' | 'drama'
+  projectType: ProjectType
   genre: string
   tone: string
   loglines: string[]
@@ -50,7 +51,8 @@ type AssistantPanelProps = {
   onCreateProject?: (project: {
     title: string
     logline: string
-    projectType: 'movie' | 'reel' | 'drama'
+    projectType: ProjectType
+    aiVideo: boolean
     withStarterPlan: boolean
     draftId?: string
     acts?: DraftAct[]
@@ -165,6 +167,8 @@ export function AssistantPanel({ context, onClose, onUseLogline, onUseTitle, onS
   const draftIdRef = useRef(draftId)
   const [workflowBusy, setWorkflowBusy] = useState(false)
   const [isCreatingProject, setIsCreatingProject] = useState(false)
+  const [choosingFormat, setChoosingFormat] = useState(false)
+  const [formatChoice, setFormatChoice] = useState('')
   const [workflowError, setWorkflowError] = useState('')
   const endRef = useRef<HTMLDivElement>(null)
 
@@ -341,16 +345,21 @@ export function AssistantPanel({ context, onClose, onUseLogline, onUseTitle, onS
   }
 
   const createProject = async (withStarterPlan: boolean) => {
-    if (!onCreateProject || !draft.selectedTitle || !draft.selectedLogline) return
+    const format = projectFormatFromValue(formatChoice)
+    if (!onCreateProject || !draft.selectedTitle || !draft.selectedLogline || !format || workflowBusy) return
     setWorkflowBusy(true)
     setIsCreatingProject(true)
     setWorkflowError('')
     try {
-      const saved = await persistDraft(draft)
+      const selectedDraft = { ...draft, projectType: format.projectType }
+      const saved = await persistDraft(selectedDraft)
+      draftRef.current = selectedDraft
+      setDraft(selectedDraft)
       await onCreateProject({
         title: draft.selectedTitle,
         logline: draft.selectedLogline,
-        projectType: draft.projectType,
+        projectType: format.projectType,
+        aiVideo: format.aiVideo,
         withStarterPlan,
         draftId: saved.id,
         acts: draft.acts,
@@ -421,6 +430,8 @@ export function AssistantPanel({ context, onClose, onUseLogline, onUseTitle, onS
     } catch (requestError) {
       if (requestError instanceof Error && requestError.message === assistantScopeRefusal && !scriptId) {
         setWorkflowError('')
+        setChoosingFormat(false)
+        setFormatChoice('')
         try {
           await recordWorkflowMessages(message, assistantScopeRefusal)
           setInput('')
@@ -561,9 +572,27 @@ export function AssistantPanel({ context, onClose, onUseLogline, onUseTitle, onS
       {onCreateProject && (draft.selectedTitle || draft.selectedLogline) && (
         <div className="assistant-create-project">
           {(!draft.selectedTitle || !draft.selectedLogline) && <span>Select a title and logline to create a project.</span>}
-          <button type="button" className="button button-primary" disabled={isSending || workflowBusy || !draftLoaded || !historyLoaded || !draft.selectedTitle || !draft.selectedLogline} onClick={() => void createProject(draft.acts.length > 0)}>
-            {isCreatingProject ? 'Creating…' : 'Create project'}
-          </button>
+          {choosingFormat ? (
+            <>
+              <label className="assistant-format-choice">
+                Which project format would you like to create?
+                <FormSelect value={formatChoice} disabled={workflowBusy} onChange={(event) => setFormatChoice(event.target.value)} autoFocus>
+                  <option value="">Select a format</option>
+                  {projectFormatOptions.map((option) => (
+                    <option key={projectFormatValue(option)} value={projectFormatValue(option)}>{option.label}</option>
+                  ))}
+                </FormSelect>
+              </label>
+              <button type="button" className="button button-outline" disabled={workflowBusy} onClick={() => { setChoosingFormat(false); setWorkflowError('') }}>Cancel</button>
+              <button type="button" className="button button-primary" disabled={isSending || workflowBusy || !formatChoice} onClick={() => void createProject(draft.acts.length > 0)}>
+                {isCreatingProject ? 'Creating…' : 'Create project'}
+              </button>
+            </>
+          ) : (
+            <button type="button" className="button button-primary" disabled={isSending || workflowBusy || !draftLoaded || !historyLoaded || !draft.selectedTitle || !draft.selectedLogline} onClick={() => { setFormatChoice(''); setWorkflowError(''); setChoosingFormat(true) }}>
+              Create project
+            </button>
+          )}
         </div>
       )}
       <form className="assistant-form" onSubmit={submit}>

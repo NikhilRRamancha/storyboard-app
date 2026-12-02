@@ -27,6 +27,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const input = createSceneSchema.parse(req.body)
       const script = await getOwnedScript(userId, ownedAct.scriptId)
       if (!script) return res.status(404).json({ error: 'Script not found.' })
+      if (input.visualBlueprint && !script.aiVideo) return res.status(400).json({ error: 'Visual blueprints are available only for AI video projects.' })
       const [{ position }] = await db
         .select({
           position: sql<number>`coalesce(max(${scenes.position}), -1) + 1`,
@@ -60,6 +61,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         shot: input.shot ?? '',
         camera: input.camera ?? '',
         props: input.props ?? [],
+        visualBlueprint: input.visualBlueprint ?? {},
         imageUrl: input.imageUrl ?? '',
       }).returning()
       await db.update(scripts).set({ updatedAt: new Date() })

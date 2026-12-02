@@ -36,6 +36,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           title: input.title,
           logline: input.logline ?? '',
           projectType: input.projectType,
+          aiVideo: input.aiVideo,
           runtimeSeconds: input.runtimeSeconds ?? runtimeSeconds,
         })
         .returning()

@@ -8,9 +8,10 @@ import { buildPreferenceContext } from './_lib/ai-preferences.js'
 import { scopedAssistantReply } from './_lib/assistant-scope.js'
 import { getDatabase } from './_lib/db.js'
 import { getStringParam, handleApiError, methodNotAllowed } from './_lib/http.js'
-import { chatMessages, characters, scripts } from './_lib/schema.js'
+import { chatMessages, characters, sceneWardrobe, sceneWardrobeItems, scripts, wardrobeItems, wardrobeOutfitItems, wardrobeOutfits } from './_lib/schema.js'
 import { assistantScreenDetails, assistantScreens } from '../shared/assistant-context.js'
 import { buildStorySummary } from '../shared/story-summary.js'
+import { formatVisualBlueprint, visualBlueprintSchema } from '../shared/visual-blueprint.js'
 
 const historyLimit = 10
 
@@ -35,6 +36,8 @@ const postSchema = z.object({
       emotion: z.string().max(300),
       shot: z.string().max(500),
       props: z.array(z.string().max(200)).max(30),
+      camera: z.string().max(500).optional(),
+      visualBlueprint: visualBlueprintSchema.optional(),
       dialogue: z.array(z.object({
         speaker: z.string().max(120),
         line: z.string().max(200),
@@ -111,6 +114,7 @@ async function buildContext(userId: string, scriptId: string, episodeId?: string
     'Story bible:',
     `Title: ${liveContext?.title ?? script.title}`,
     `Type: ${script.projectType}`,
+    ...(script.aiVideo ? ['Production mode: AI video. Help plan visual continuity, character blocking and shots using the scene details.'] : []),
     ...(episode ? [`Episode: ${episode.title}${episode.subtitle ? ` — ${episode.subtitle}` : ''}`] : []),
     ...(script.projectType === 'drama' && !episodeId
       ? [`Episodes: ${script.episodes.map((item) => `${item.title}${item.subtitle ? ` — ${item.subtitle}` : ''}`).join('; ') || '(none)'}`]
@@ -149,6 +153,31 @@ async function buildContext(userId: string, scriptId: string, episodeId?: string
       'Dialogue:',
       ...(live?.dialogue ?? current.dialogueCues.slice(0, 40)).map((cue) => `${cue.speaker}${cue.extension ? ` (${cue.extension})` : ''}: ${cue.delivery ? `${cue.delivery} ` : ''}${clip(cue.line, 200)}`),
     )
+    if (script.aiVideo) {
+      const [items, assignments, outfits] = await Promise.all([
+        db.select({ name: wardrobeItems.name, description: wardrobeItems.description })
+          .from(sceneWardrobeItems).innerJoin(wardrobeItems, eq(sceneWardrobeItems.wardrobeId, wardrobeItems.id))
+          .where(and(eq(sceneWardrobeItems.sceneId, current.id), eq(wardrobeItems.scriptId, scriptId))).limit(30),
+        db.select({ character: characters.name, name: wardrobeItems.name, description: wardrobeItems.description })
+          .from(sceneWardrobe).innerJoin(wardrobeItems, eq(sceneWardrobe.wardrobeId, wardrobeItems.id))
+          .innerJoin(characters, eq(sceneWardrobe.characterId, characters.id))
+          .where(and(eq(sceneWardrobe.sceneId, current.id), eq(wardrobeItems.scriptId, scriptId), eq(characters.scriptId, scriptId))).limit(30),
+        db.select({ outfit: wardrobeOutfits.name, name: wardrobeItems.name, description: wardrobeItems.description })
+          .from(wardrobeOutfits).innerJoin(wardrobeOutfitItems, eq(wardrobeOutfitItems.outfitId, wardrobeOutfits.id))
+          .innerJoin(wardrobeItems, eq(wardrobeOutfitItems.wardrobeId, wardrobeItems.id))
+          .where(and(eq(wardrobeOutfits.sceneId, current.id), eq(wardrobeItems.scriptId, scriptId))).limit(30),
+      ])
+      const blueprint = visualBlueprintSchema.parse(live?.visualBlueprint ?? current.visualBlueprint)
+      const wardrobeLabel = (item: { name: string; description: string }) =>
+        `${clip(item.name, 200)}${item.description ? ` (${clip(item.description, 200)})` : ''}`
+      lines.push(
+        `Camera: ${live?.camera ?? current.camera ?? '(none)'}`,
+        `Visual blueprint:\n${formatVisualBlueprint(blueprint) || '(none yet)'}`,
+        `Scene wardrobe: ${items.map(wardrobeLabel).join('; ') || '(none)'}`,
+        `Character wardrobe: ${assignments.map((item) => `${clip(item.character, 120)}: ${wardrobeLabel(item)}`).join('; ') || '(none)'}`,
+        `Outfits: ${outfits.map((item) => `${clip(item.outfit, 200)}: ${wardrobeLabel(item)}`).join('; ') || '(none)'}`,
+      )
+    }
   }
   return lines.join('\n')
 }
