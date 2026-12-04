@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiRequest } from '../lib/api'
 import type { CharacterRecord, ScriptPatch, ScriptRecord, ScriptSummary, WardrobeData } from '../types/script'
 import type { ImportJob } from '../../shared/import-jobs'
+import type { ProductionPermissions } from '../../shared/production-permissions'
 
 const assetRefreshInterval = 45 * 60 * 1000
 // Another tab can clear a completed job before this dashboard sees it.
@@ -13,15 +14,33 @@ export const scriptKeys = {
   details: (scriptId: string) => ['script', scriptId] as const,
 }
 
+export type ProjectAccess = {
+  project: { id: string; title: string; projectType: string }
+  permissions: ProductionPermissions
+  canManageProject: boolean
+  isOwner: boolean
+}
+
+export function useProjectAccess(projectId: string, enabled = true) {
+  return useQuery({
+    queryKey: ['project-access', projectId],
+    queryFn: ({ signal }) => apiRequest<ProjectAccess>(`/api/project-access?scriptId=${encodeURIComponent(projectId)}`, { signal }),
+    enabled: enabled && Boolean(projectId),
+    staleTime: 0,
+    refetchInterval: 30_000,
+  })
+}
+
 export const characterKeys = {
   project: (scriptId: string) => ['characters', scriptId] as const,
   list: (scriptId: string, episodeId: string) => ['characters', scriptId, episodeId] as const,
 }
 
-export function useScripts(refreshDashboard = false) {
+export function useScripts(refreshDashboard = false, workspaceId = '') {
   return useQuery({
-    queryKey: scriptKeys.all,
-    queryFn: ({ signal }) => apiRequest<ScriptSummary[]>('/api/scripts', { signal }),
+    queryKey: [...scriptKeys.all, workspaceId],
+    queryFn: ({ signal }) => apiRequest<ScriptSummary[]>(`/api/scripts?workspaceId=${encodeURIComponent(workspaceId)}`, { signal }),
+    enabled: Boolean(workspaceId),
     refetchInterval: refreshDashboard ? dashboardRefreshInterval : false,
   })
 }

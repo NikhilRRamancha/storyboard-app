@@ -5,7 +5,8 @@ import { getOwnedEpisode, getOwnedScript } from './_lib/access.js'
 import { toCharacterRecord } from './_lib/character-storage.js'
 import { getDatabase } from './_lib/db.js'
 import { getStringParam, handleApiError, methodNotAllowed } from './_lib/http.js'
-import { characters, scripts } from './_lib/schema.js'
+import { characters, episodes, scripts } from './_lib/schema.js'
+import { getProjectAccess } from './_lib/production-access.js'
 import { createCharacterSchema } from './_lib/validation.js'
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -19,12 +20,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const scriptId = getStringParam(req, 'scriptId')
       const episodeId = getStringParam(req, 'episodeId')
       if (!scriptId) return res.status(400).json({ error: 'A script ID is required.' })
-      const script = await getOwnedScript(userId, scriptId)
-      if (!script) return res.status(404).json({ error: 'Script not found.' })
+      const access = await getProjectAccess(userId, scriptId)
+      if (!access?.permissions.viewCharacters) return res.status(404).json({ error: 'Script not found.' })
 
       if (episodeId) {
-        const episode = await getOwnedEpisode(userId, episodeId)
-        if (script.projectType !== 'drama' || !episode || episode.scriptId !== scriptId) {
+        const [episode] = await db.select({ id: episodes.id }).from(episodes)
+          .where(and(eq(episodes.id, episodeId), eq(episodes.scriptId, scriptId))).limit(1)
+        if (access.project.projectType !== 'drama' || !episode) {
           return res.status(404).json({ error: 'Episode not found.' })
         }
       }

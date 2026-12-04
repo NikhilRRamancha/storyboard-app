@@ -96,6 +96,8 @@ export type WardrobeData = {
   assignments: WardrobeAssignment[]
   sceneItems: { sceneId: string; wardrobeId: string }[]
   outfits: WardrobeOutfit[]
+  sceneReferences: { id: string; name: string }[]
+  characterReferences: { id: string; name: string }[]
 }
 
 export type ActRecord = {
@@ -120,6 +122,7 @@ export type EpisodeRecord = {
 export type ScriptRecord = {
   id: string
   ownerUserId: string
+  workspaceId?: string
   title: string
   logline: string
   projectType: ProjectType
@@ -132,7 +135,12 @@ export type ScriptRecord = {
   acts: ActRecord[]
 }
 
-export type ScriptSummary = Pick<ScriptRecord, 'id' | 'title' | 'logline' | 'projectType' | 'aiVideo' | 'runtimeSeconds'>
+export type ScriptSummary = Pick<ScriptRecord, 'id' | 'title' | 'logline' | 'projectType' | 'aiVideo' | 'runtimeSeconds'> & {
+  isOwner?: boolean
+  canViewWardrobe?: boolean
+  canViewProject?: boolean
+  canManageProject?: boolean
+}
 
 export type ScriptPatch = Partial<Pick<ScriptRecord, 'title' | 'logline' | 'runtimeSeconds' | 'camera' | 'lens' | 'pictureFormat'>>
 

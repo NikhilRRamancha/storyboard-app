@@ -1,16 +1,19 @@
 import type { ReactNode } from 'react'
 import { formatTime } from '../data/timeline'
 import { Icon } from '../components/StoryboardPrimitives'
+import { BoardNavigation } from '../components/BoardNavigation'
 import { useWorkspacePage } from './workspace-context'
 
 export function BoardLayout({ children }: { children: ReactNode }) {
-  const { view, isDramaEpisodeView, currentEpisode, script, actRecords, openCharacterBoard, addAct, openCreateScene, updateScript, activeAct, scenes, setActiveAct, setStoryboardView, wardrobeItemCount, openWardrobePage, characterCount, openCharacterPage } = useWorkspacePage()
+  const { view, isDramaEpisodeView, currentEpisode, script, actRecords, openCharacterBoard, addAct, openCreateScene, updateScript, activeAct, scenes, setActiveAct, setStoryboardView, wardrobeItemCount, openWardrobePage, characterCount, openCharacterPage, canEditScript, canEditCharacters } = useWorkspacePage()
   return (
     <div className="workspace-scroll">
       <section className="page-heading">
         <div>
           <div className="eyebrow"><span className="eyebrow-line" /> VISUAL DEVELOPMENT <span className="eyebrow-line" /></div>
-          <h1>{view === 'characters'
+          <h1>{view === 'call-sheet'
+            ? 'Call sheet'
+            : view === 'characters'
             ? 'Character'
             : view === 'wardrobe'
               ? 'Wardrobe'
@@ -18,7 +21,9 @@ export function BoardLayout({ children }: { children: ReactNode }) {
               ? currentEpisode?.title ?? 'Episode'
               : script?.projectType === 'reel' ? 'Reel' : 'Movie'}{script?.aiVideo && view !== 'characters' && view !== 'wardrobe' ? ' (AI)' : ''} <span>Board</span></h1>
           <p className="page-subtitle">
-            {view === 'characters'
+            {view === 'call-sheet'
+              ? 'Plan the shoot and individual call times.'
+              : view === 'characters'
               ? `Character details for ${isDramaEpisodeView ? currentEpisode?.title ?? 'this episode' : script?.title ?? 'this project'}.`
               : view === 'wardrobe'
                 ? `Costumes and wardrobe for ${isDramaEpisodeView ? currentEpisode?.title ?? 'this episode' : script?.title ?? 'this project'}.`
@@ -31,14 +36,14 @@ export function BoardLayout({ children }: { children: ReactNode }) {
           <button
             className="button button-outline"
             onClick={() => openCharacterBoard()}
-            disabled={!script}
+            disabled={!script || !canEditCharacters}
           >
             <Icon name="plus" size={17} /> Add character
           </button>
           <button
             className="button button-primary"
             onClick={() => void (actRecords.length === 0 ? addAct() : openCreateScene())}
-            disabled={!script}
+            disabled={!script || !canEditScript || (script.projectType === 'drama' && !isDramaEpisodeView)}
           >
             <Icon name="plus" size={17} /> {actRecords.length === 0 ? 'Add act' : 'Add scene'}
           </button>
@@ -56,6 +61,7 @@ export function BoardLayout({ children }: { children: ReactNode }) {
             value={script?.logline ?? ''}
             placeholder="Add a logline for this script…"
             disabled={!script}
+            readOnly={!canEditScript}
             onChange={(event) => updateScript({ logline: event.target.value })}
           />
         </div>
@@ -69,6 +75,7 @@ export function BoardLayout({ children }: { children: ReactNode }) {
               max="1440"
               value={Math.round((script?.runtimeSeconds ?? 7200) / 60)}
               disabled={!script}
+              readOnly={!canEditScript}
               onChange={(event) => {
                 const minutes = Number(event.target.value)
                 if (Number.isFinite(minutes) && minutes > 0) {
@@ -84,12 +91,12 @@ export function BoardLayout({ children }: { children: ReactNode }) {
       <section className="stats-row" aria-label="Project summary">
         <button
           type="button"
-          className={`stat-block stat-block-button ${view === 'grid' && activeAct === 'ALL SCENES' ? 'stat-block-button-active' : ''}`}
+          className={`stat-block stat-block-button ${view === 'list' && activeAct === 'ALL SCENES' ? 'stat-block-button-active' : ''}`}
           aria-label={`Show all ${scenes.length} scenes`}
-          aria-pressed={view === 'grid' && activeAct === 'ALL SCENES'}
+          aria-pressed={view === 'list' && activeAct === 'ALL SCENES'}
           onClick={() => {
             setActiveAct('ALL SCENES')
-            setStoryboardView('grid')
+            setStoryboardView('list')
           }}
         >
           <span className="stat-number">{scenes.length.toString().padStart(2, '0')}</span>
@@ -121,11 +128,7 @@ export function BoardLayout({ children }: { children: ReactNode }) {
           <span className="stat-number">{characterCount.toString().padStart(2, '0')}</span>
           <span className="stat-label">CHARACTERS</span>
         </button>
-        <div className="view-switch" role="group" aria-label="Storyboard layout">
-          <button className={view === 'grid' ? 'view-active' : ''} onClick={() => setStoryboardView('grid')} aria-label="Grid view"><Icon name="grid" size={16} /></button>
-          <button className={view === 'list' ? 'view-active' : ''} onClick={() => setStoryboardView('list')} aria-label="List view" title="List view"><Icon name="list" size={17} /></button>
-          <button className={view === 'timeline' ? 'view-active' : ''} onClick={() => setStoryboardView('timeline')} aria-label="Conversation timeline view" title="Conversation timeline"><Icon name="timeline" size={17} /></button>
-        </div>
+        <BoardNavigation />
       </section>
       {children}
     </div>

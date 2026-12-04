@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { apiRequest } from '../lib/api'
+import { wardrobePath } from '../lib/routes'
 import { useCharacters, useRefreshWardrobe, useWardrobe } from '../hooks/queries'
 import { useWorkspaceStore } from '../stores/workspace'
 import type { CharacterRecord, SceneRecord, ScriptRecord, WardrobeData, WardrobeItem } from '../types/script'
@@ -227,11 +229,13 @@ export function CharacterSceneWardrobe({
   scene,
   character,
   onOpenWardrobe,
+  canEdit = true,
 }: {
   script: ScriptRecord
   scene: SceneRecord
   character: CharacterRecord
   onOpenWardrobe: () => void
+  canEdit?: boolean
 }) {
   const { items, isLoading } = useSceneWardrobe(script.id, scene.id, character.id)
   const [isPickerOpen, setIsPickerOpen] = useState(false)
@@ -243,12 +247,12 @@ export function CharacterSceneWardrobe({
       {items.length > 0 ? (
         <>
           <WardrobeChips items={items} onOpen={onOpenWardrobe} />
-          <button type="button" className="breadcrumb-link" onClick={() => setIsPickerOpen(true)}>Change wardrobe</button>
+          {canEdit && <button type="button" className="breadcrumb-link" onClick={() => setIsPickerOpen(true)}>Change wardrobe</button>}
         </>
       ) : (
-        <button type="button" className="button button-outline wardrobe-add" onClick={() => setIsPickerOpen(true)}>
+        canEdit ? <button type="button" className="button button-outline wardrobe-add" onClick={() => setIsPickerOpen(true)}>
           Add wardrobe
-        </button>
+        </button> : <span>No wardrobe assigned.</span>
       )}
       {isPickerOpen && (
         <WardrobePickerModal script={script} scene={scene} character={character} onClose={() => setIsPickerOpen(false)} />
@@ -459,7 +463,7 @@ function WardrobeCard({ item }: { item: WardrobeItem }) {
   )
 }
 
-export function WardrobePage({ script }: { script: ScriptRecord }) {
+export function WardrobePage({ script, readOnly = false }: { script: ScriptRecord; readOnly?: boolean }) {
   const wardrobe = useWardrobe(script.id)
   const refreshWardrobe = useRefreshWardrobe(script.id)
   const [isAddOpen, setIsAddOpen] = useState(false)
@@ -513,7 +517,8 @@ export function WardrobePage({ script }: { script: ScriptRecord }) {
           )}
         </div>
         <div className="wardrobe-header-actions">
-          {selectedScene && (
+          <Link className="button button-outline" to={wardrobePath(script.id)} target="_blank" rel="noopener noreferrer">Open wardrobe workspace in a new tab</Link>
+          {!readOnly && selectedScene && (
             <button
               type="button"
               className="button button-outline"
@@ -523,13 +528,13 @@ export function WardrobePage({ script }: { script: ScriptRecord }) {
               Group items
             </button>
           )}
-          <button type="button" className="button button-primary" onClick={() => setIsAddOpen(true)}>
+          {!readOnly && <button type="button" className="button button-primary" onClick={() => setIsAddOpen(true)}>
             Add wardrobe
-          </button>
+          </button>}
         </div>
       </header>
-      {isAddOpen && <AddWardrobeModal script={script} onClose={() => setIsAddOpen(false)} />}
-      {isGroupOpen && selectedScene && (
+      {!readOnly && isAddOpen && <AddWardrobeModal script={script} onClose={() => setIsAddOpen(false)} />}
+      {!readOnly && isGroupOpen && selectedScene && (
         <GroupWardrobeModal script={script} scene={selectedScene} items={groupable} onClose={() => setIsGroupOpen(false)} />
       )}
       {error && <p className="project-modal-error" role="alert">{error}</p>}
@@ -539,7 +544,7 @@ export function WardrobePage({ script }: { script: ScriptRecord }) {
             <div className="wardrobe-outfit" key={outfit.id}>
               <div className="wardrobe-outfit-heading">
                 <h3>{outfit.name}</h3>
-                <button type="button" className="breadcrumb-link" onClick={() => deleteOutfit(outfit.id)}>Ungroup</button>
+                {!readOnly && <button type="button" className="breadcrumb-link" onClick={() => deleteOutfit(outfit.id)}>Ungroup</button>}
               </div>
               <ul className="wardrobe-cards">
                 {outfit.wardrobeIds.flatMap((id) => itemsById.get(id) ?? []).map((item) => (
@@ -566,7 +571,7 @@ export function WardrobePage({ script }: { script: ScriptRecord }) {
             <p className="character-empty">
               {selectedScene
                 ? 'No wardrobe is assigned to a character in this scene yet.'
-                : 'No wardrobe yet. Use Add wardrobe to create one.'}
+                : readOnly ? 'No wardrobe yet.' : 'No wardrobe yet. Use Add wardrobe to create one.'}
             </p>
           )}
         </section>

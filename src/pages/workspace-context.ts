@@ -10,6 +10,10 @@ export type WorkspacePageContext = {
   script: ScriptRecord | null
   scripts: ScriptSummary[]
   characters: CharacterRecord[]
+  canEditScript: boolean
+  canEditCharacters: boolean
+  canEditWardrobe: boolean
+  canEditCallSheet: boolean
   isDramaBoard: boolean
   isDramaEpisodeView: boolean
   currentEpisode: EpisodeRecord | undefined
@@ -18,7 +22,7 @@ export type WorkspacePageContext = {
   importCleanupError: string
   visibleImportJobs: ImportJob[]
   isLoading: boolean
-  view: 'grid' | 'list' | 'timeline' | 'characters' | 'wardrobe'
+  view: 'list' | 'timeline' | 'call-sheet' | 'characters' | 'wardrobe'
   activeAct: string
   setActiveAct: Dispatch<SetStateAction<string>>
   search: string
@@ -50,7 +54,7 @@ export type WorkspacePageContext = {
   deleteProject: (id: string, title: string) => Promise<void>
   deleteEpisode: (episode: EpisodeRecord) => Promise<void>
   addAct: () => Promise<ActRecord | undefined>
-  setStoryboardView: (view: 'grid' | 'list' | 'timeline') => void
+  setStoryboardView: (view: 'list' | 'timeline' | 'call-sheet') => void
   editDialogue: (scene: SceneView, cue?: DialogueCueRecord) => void
   removeDialogue: (scene: SceneView, cue: DialogueCueRecord) => Promise<void>
   reorderDialogue: (scene: SceneView, sourceCueId: string, targetCueId: string, insertAfter: boolean) => Promise<void>

@@ -4,6 +4,7 @@ import { acts as starterActs, filmLogline, starterScenes } from '../src/data/sce
 import { dialogueCues as starterDialogue, sceneWindows } from '../src/data/timeline.js'
 import { getDatabase } from '../api/_lib/db.js'
 import { acts, dialogueCues, scenes, scripts, users } from '../api/_lib/schema.js'
+import { ensurePersonalWorkspace } from '../api/_lib/workspaces.js'
 
 config({ path: '.env.local' })
 config()
@@ -43,9 +44,11 @@ for (const cue of starterDialogue) {
   dialogueByScene.set(cue.sceneId, sceneCues)
 }
 
+const workspace = await ensurePersonalWorkspace(owner.id)
 await db.transaction(async (tx) => {
   const [script] = await tx.insert(scripts).values({
     ownerUserId: owner.id,
+    workspaceId: workspace.id,
     title: 'The Perfect Prison',
     logline: filmLogline,
     runtimeSeconds: 7200,

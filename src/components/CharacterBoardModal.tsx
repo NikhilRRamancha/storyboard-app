@@ -84,8 +84,10 @@ function buildCharacterGroups(
 
 function CharacterCategorySelect({
   character,
+  readOnly = false,
 }: {
   character: CharacterRecord
+  readOnly?: boolean
 }) {
   const refreshCharacters = useRefreshCharacters(character.scriptId)
   const [isSaving, setIsSaving] = useState(false)
@@ -114,7 +116,7 @@ function CharacterCategorySelect({
       <select
         aria-label={`Category for ${character.name}`}
         value={character.category}
-        disabled={isSaving}
+        disabled={isSaving || readOnly}
         onChange={(event) => {
           const category = characterCategories.find((item) => item.value === event.target.value)
           if (category) void updateCategory(category.value)
@@ -208,10 +210,12 @@ function CharacterScopeSelect({
   script,
   episodeId,
   character,
+  readOnly = false,
 }: {
   script: ScriptRecord
   episodeId?: string
   character: CharacterRecord
+  readOnly?: boolean
 }) {
   const refreshCharacters = useRefreshCharacters(character.scriptId)
   const [isSaving, setIsSaving] = useState(false)
@@ -252,7 +256,7 @@ function CharacterScopeSelect({
       <select
         aria-label={`Scope for ${character.name}`}
         value={character.episodeId ?? ''}
-        disabled={isSaving}
+        disabled={isSaving || readOnly}
         onChange={(event) => void updateScope(event.target.value)}
       >
         {scopeOptions.map((option) => (
@@ -307,6 +311,7 @@ type CharacterBoardModalProps = {
   script: ScriptRecord
   episodeId?: string
   scene?: SceneRecord
+  readOnly?: boolean
   onClose: () => void
   onSceneCharactersChange: (sceneId: string, characterIds: string[]) => void
 }
@@ -317,12 +322,16 @@ type CharacterListPageProps = {
   script: ScriptRecord
   episodeId?: string
   onOpenWardrobe: () => void
+  readOnly?: boolean
+  canEditWardrobe?: boolean
 }
 
 export function CharacterListPage({
   script,
   episodeId,
   onOpenWardrobe,
+  readOnly = false,
+  canEditWardrobe = true,
 }: CharacterListPageProps) {
   const charactersQuery = useCharacters(script.id, episodeId)
   const selectedSceneId = useWorkspaceStore((state) => state.selectedId)
@@ -349,12 +358,13 @@ export function CharacterListPage({
           <span>{getCharacterScopeLabel(script, character)}</span>
         </div>
       </div>
-      <CharacterCategorySelect character={character} />
+      <CharacterCategorySelect character={character} readOnly={readOnly} />
       {script.projectType === 'drama' && (
         <CharacterScopeSelect
           script={script}
           episodeId={episodeId}
           character={character}
+          readOnly={readOnly}
         />
       )}
       {character.aliases.length > 0 && (
@@ -374,7 +384,7 @@ export function CharacterListPage({
         </dl>
       )}
       {selectedScene && (
-        <CharacterSceneWardrobe script={script} scene={selectedScene} character={character} onOpenWardrobe={onOpenWardrobe} />
+        <CharacterSceneWardrobe script={script} scene={selectedScene} character={character} onOpenWardrobe={onOpenWardrobe} canEdit={canEditWardrobe} />
       )}
       {character.voiceUrl && (
         <div className="character-voice">
@@ -382,7 +392,7 @@ export function CharacterListPage({
           <audio controls preload="none" src={character.voiceUrl}>Audio playback is not supported.</audio>
         </div>
       )}
-      <CharacterDeleteButton character={character} script={script} />
+      {!readOnly && <CharacterDeleteButton character={character} script={script} />}
     </article>
   )
 
@@ -440,6 +450,7 @@ export function CharacterBoardModal({
   script,
   episodeId,
   scene,
+  readOnly = false,
   onClose,
   onSceneCharactersChange,
 }: CharacterBoardModalProps) {
@@ -654,19 +665,20 @@ export function CharacterBoardModal({
             <input
               type="checkbox"
               checked={selectedCharacterIds.includes(character.id)}
-              disabled={isSavingSelection}
+              disabled={isSavingSelection || readOnly}
               onChange={() => void toggleSceneCharacter(character.id)}
             />
             <span>In scene</span>
           </label>
         )}
       </div>
-      <CharacterCategorySelect character={character} />
+      <CharacterCategorySelect character={character} readOnly={readOnly} />
       {isDrama && (
         <CharacterScopeSelect
           script={script}
           episodeId={episodeId}
           character={character}
+          readOnly={readOnly}
         />
       )}
       {(character.gender || character.age || character.description || character.height || character.build || character.mannerisms) && (
@@ -691,7 +703,7 @@ export function CharacterBoardModal({
           <audio controls preload="none" src={character.voiceUrl}>Audio playback is not supported.</audio>
         </div>
       )}
-      <div className="character-asset-controls">
+      {!readOnly && <div className="character-asset-controls">
         <label>
           {character.photoUrl ? 'Replace photo' : 'Upload photo'}
           <input
@@ -716,7 +728,7 @@ export function CharacterBoardModal({
             }}
           />
         </label>
-      </div>
+      </div>}
     </article>
   )
 
@@ -750,7 +762,7 @@ export function CharacterBoardModal({
           </button>
         </div>
         <div className="character-modal-content">
-          <div className="character-create-panel">
+          {!readOnly && <div className="character-create-panel">
             <div className="character-form-heading">
               <div>
                 <strong>Add a character</strong>
@@ -894,7 +906,7 @@ export function CharacterBoardModal({
                 </div>
               </form>
             )}
-          </div>
+          </div>}
 
           <div className="character-list-heading">
             <strong>{scene ? 'Select scene characters' : isDramaBoard ? 'All drama & episode characters' : 'Character list'}</strong>

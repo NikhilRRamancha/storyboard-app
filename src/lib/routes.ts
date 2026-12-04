@@ -4,23 +4,28 @@ import type { SettingsTab } from '../components/SettingsPage'
 export type ProjectRoute = {
   projectId: string
   episodeId: string
-  page: 'storyboard' | 'characters' | 'dialogs' | 'profile' | 'settings'
+  page: 'storyboard' | 'characters' | 'dialogs' | 'call-sheet' | 'wardrobe' | 'profile' | 'settings' | 'project-settings'
   settingsTab?: SettingsTab
 }
 
 export const workspaceRoutes = [
-  { path: '/', caseSensitive: true, id: 'home' },
-  { path: '/profile', caseSensitive: true, id: 'profile' },
-  { path: '/settings', caseSensitive: true, id: 'settings' },
-  { path: '/settings/general', caseSensitive: true, id: 'settings-general' },
-  { path: '/settings/users', caseSensitive: true, id: 'settings-users' },
-  { path: '/settings/ai', caseSensitive: true, id: 'settings-ai' },
-  { path: '/:projectId/characters/*', caseSensitive: true, id: 'project-characters' },
-  { path: '/:projectId/:episodeId/characters/*', caseSensitive: true, id: 'episode-characters' },
-  { path: '/:projectId/dialogs/*', caseSensitive: true, id: 'project-dialogs' },
-  { path: '/:projectId/:episodeId/dialogs/*', caseSensitive: true, id: 'episode-dialogs' },
-  { path: '/:projectId/:episodeId/*', caseSensitive: true, id: 'episode' },
-  { path: '/:projectId', caseSensitive: true, id: 'project' },
+  { path: '/', caseSensitive: true, id: 'home', permission: null },
+  { path: '/profile', caseSensitive: true, id: 'profile', permission: null },
+  { path: '/settings', caseSensitive: true, id: 'settings', permission: null },
+  { path: '/settings/general', caseSensitive: true, id: 'settings-general', permission: null },
+  { path: '/settings/users', caseSensitive: true, id: 'settings-users', permission: null },
+  { path: '/settings/roles', caseSensitive: true, id: 'settings-roles', permission: null },
+  { path: '/settings/ai', caseSensitive: true, id: 'settings-ai', permission: null },
+  { path: '/:projectId/wardrobe', caseSensitive: true, id: 'project-wardrobe', permission: 'viewWardrobe' },
+  { path: '/:projectId/settings', caseSensitive: true, id: 'project-settings', permission: 'canManageProject' },
+  { path: '/:projectId/characters/*', caseSensitive: true, id: 'project-characters', permission: 'viewCharacters' },
+  { path: '/:projectId/:episodeId/characters/*', caseSensitive: true, id: 'episode-characters', permission: 'viewCharacters' },
+  { path: '/:projectId/dialogs/*', caseSensitive: true, id: 'project-dialogs', permission: 'viewScript' },
+  { path: '/:projectId/:episodeId/dialogs/*', caseSensitive: true, id: 'episode-dialogs', permission: 'viewScript' },
+  { path: '/:projectId/call-sheet', caseSensitive: true, id: 'project-call-sheet', permission: 'viewScript' },
+  { path: '/:projectId/:episodeId/call-sheet', caseSensitive: true, id: 'episode-call-sheet', permission: 'viewScript' },
+  { path: '/:projectId/:episodeId/*', caseSensitive: true, id: 'episode', permission: 'viewScript' },
+  { path: '/:projectId', caseSensitive: true, id: 'project', permission: 'viewScript' },
 ] as const
 
 export function resolveProjectRoute(pathname: string): ProjectRoute {
@@ -33,7 +38,9 @@ export function resolveProjectRoute(pathname: string): ProjectRoute {
   return {
     projectId: match?.params.projectId ?? '',
     episodeId: match?.params.episodeId ?? '',
-    page: id === 'project-characters' || id === 'episode-characters' ? 'characters'
+    page: id === 'project-settings' ? 'project-settings' : id === 'project-wardrobe' ? 'wardrobe'
+      : id === 'project-characters' || id === 'episode-characters' ? 'characters'
+      : id === 'project-call-sheet' || id === 'episode-call-sheet' ? 'call-sheet'
       : id === 'project-dialogs' || id === 'episode-dialogs' ? 'dialogs' : 'storyboard',
   }
 }
@@ -48,4 +55,16 @@ export function characterBoardPath(projectId: string, episodeId?: string) {
 
 export function dialogsPath(projectId: string, episodeId?: string) {
   return `${projectPath(projectId, episodeId)}/dialogs`
+}
+
+export function callSheetPath(projectId: string, episodeId?: string) {
+  return `${projectPath(projectId, episodeId)}/call-sheet`
+}
+
+export function wardrobePath(projectId: string) {
+  return `${projectPath(projectId)}/wardrobe`
+}
+
+export function projectSettingsPath(projectId: string) {
+  return `${projectPath(projectId)}/settings`
 }

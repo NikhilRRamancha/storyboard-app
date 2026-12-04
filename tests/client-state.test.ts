@@ -17,6 +17,18 @@ import { dialogueCharacterIds } from '../shared/dialogue-characters'
 import { resolveAssistantCharacters } from '../src/lib/assistant-characters'
 import { projectFormatFromValue, projectFormatOptions, projectFormatValue } from '../shared/project-formats'
 import { emptyVisualBlueprint, formatVisualBlueprint } from '../shared/visual-blueprint'
+import { ApiError, apiRequest } from '../src/lib/api'
+
+test('API errors preserve their HTTP status and message', async () => {
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: 'Access denied.' }), { status: 403 })
+  try {
+    await assert.rejects(apiRequest('/api/test'), (error: unknown) =>
+      error instanceof ApiError && error.status === 403 && error.message === 'Access denied.')
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
 
 const script: ScriptRecord = {
   id: 'project', ownerUserId: 'owner', title: 'Saved', logline: '', projectType: 'drama',
@@ -212,7 +224,7 @@ test('refreshing a drama picks up imported episodes without overwriting scene dr
 
 test('completed import cards clear only after their exact project or episode appears', () => {
   const projectJob: ImportJob = {
-    id: 'job', targetScriptId: null, projectTitle: 'Saved', projectType: 'drama', episodeSubtitle: 'Pilot',
+    id: 'job', workspaceId: 'workspace', targetScriptId: null, projectTitle: 'Saved', projectType: 'drama', episodeSubtitle: 'Pilot',
     status: 'completed', totalScenes: 1, completedScenes: 1, error: '', resultScriptId: 'project', resultEpisodeId: 'episode',
   }
   assert.equal(hasImportedResult(projectJob, [], null), false)

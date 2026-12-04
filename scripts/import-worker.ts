@@ -5,7 +5,7 @@ import { and, asc, eq, sql } from 'drizzle-orm'
 import { AiError, getAiConfigs, notConfiguredMessage } from '../api/_lib/ai-config.js'
 import { parseChunk } from '../api/_lib/ai-script-parse.js'
 import { insertImportedScenes } from '../api/_lib/import-scenes.js'
-import { episodes, schema, scriptImportJobs, scripts } from '../api/_lib/schema.js'
+import { episodes, schema, scriptImportJobs, scripts, workspaceMembers } from '../api/_lib/schema.js'
 import { scriptImportSchema } from '../api/_lib/validation.js'
 import { parseScreenplay } from '../src/lib/screenplay.js'
 import { splitScreenplayScenes } from '../shared/screenplay-split.js'
@@ -118,6 +118,9 @@ async function main() {
         const [current] = await tx.select().from(scriptImportJobs)
           .where(and(eq(scriptImportJobs.id, job.id), eq(scriptImportJobs.status, 'running'))).for('update')
         if (!current) return
+        const [membership] = await tx.select({ userId: workspaceMembers.userId }).from(workspaceMembers)
+          .where(and(eq(workspaceMembers.workspaceId, current.workspaceId), eq(workspaceMembers.userId, current.userId))).limit(1)
+        if (!membership) throw new Error('Workspace membership is no longer available.')
         let scriptId = current.targetScriptId
         if (scriptId) {
           const [target] = await tx.select().from(scripts)
@@ -127,7 +130,7 @@ async function main() {
           const runtimeSeconds = { movie: 7200, reel: 120, drama: 3600 }[current.projectType]
           if (!runtimeSeconds) throw new Error('Invalid project type.')
           const [created] = await tx.insert(scripts).values({
-            ownerUserId: current.userId, title: current.projectTitle,
+            ownerUserId: current.userId, workspaceId: current.workspaceId, title: current.projectTitle,
             projectType: current.projectType, runtimeSeconds,
           }).returning({ id: scripts.id })
           scriptId = created.id

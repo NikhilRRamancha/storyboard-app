@@ -30,26 +30,26 @@ export function ImportJobCard({ job, onRetry, onDismiss, onOpen }: {
   )
 }
 
-export function ShootingSettings({ script, onChange }: { script: ScriptRecord | null; onChange: (patch: ScriptPatch) => void }) {
+export function ShootingSettings({ script, onChange, readOnly = false }: { script: ScriptRecord | null; onChange: (patch: ScriptPatch) => void; readOnly?: boolean }) {
   return (
     <div className="shooting-settings">
       <label className="project-setting">
         CAMERA
-        <select value={script?.camera ?? ''} disabled={!script} onChange={(event) => onChange({ camera: event.target.value })}>
+        <select value={script?.camera ?? ''} disabled={!script || readOnly} onChange={(event) => onChange({ camera: event.target.value })}>
           <option value="">Not selected</option>
           {cameraOptions.map((option) => <option key={option} value={option}>{option}</option>)}
         </select>
       </label>
       <label className="project-setting">
         LENS
-        <select value={script?.lens ?? ''} disabled={!script} onChange={(event) => onChange({ lens: event.target.value })}>
+        <select value={script?.lens ?? ''} disabled={!script || readOnly} onChange={(event) => onChange({ lens: event.target.value })}>
           <option value="">Not selected</option>
           {lensOptions.map((option) => <option key={option} value={option}>{option}</option>)}
         </select>
       </label>
       <label className="project-setting">
         PICTURE DIMENSIONS
-        <select value={script?.pictureFormat ?? ''} disabled={!script} onChange={(event) => onChange({ pictureFormat: event.target.value })}>
+        <select value={script?.pictureFormat ?? ''} disabled={!script || readOnly} onChange={(event) => onChange({ pictureFormat: event.target.value })}>
           <option value="">Not selected</option>
           {pictureOptions.map((option) => <option key={option} value={option}>{option}</option>)}
         </select>

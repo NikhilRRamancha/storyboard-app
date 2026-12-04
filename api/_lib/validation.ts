@@ -6,6 +6,7 @@ import { visualBlueprintSchema } from '../../shared/visual-blueprint.js'
 const nonEmptyString = (max: number) => z.string().trim().min(1).max(max)
 
 export const createScriptSchema = z.object({
+  workspaceId: z.string().uuid().optional(),
   title: nonEmptyString(200),
   projectType: z.enum(projectTypes).default('movie'),
   aiVideo: z.boolean().default(false),

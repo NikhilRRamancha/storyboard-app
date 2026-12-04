@@ -8,7 +8,7 @@ export function DialogsPage() {
     script, loadError, filteredScenes, scenes, isDramaEpisodeView, speakers, characters,
     updateSceneVoice, busyVoiceScenes, sceneVoiceError,
     editDialogue, removeDialogue, reorderDialogue, createArgumentOverlap,
-    editArgumentOverlap, ungroupArgument, saveSceneActions, openSceneAssistant,
+    editArgumentOverlap, ungroupArgument, saveSceneActions, openSceneAssistant, canEditScript,
   } = useWorkspacePage()
 
   if (!script && !loadError) return <div className="workspace-scroll"><p className="projects-message" role="status">Opening project…</p></div>
@@ -33,6 +33,7 @@ export function DialogsPage() {
         onUngroupOverlapGroup={ungroupArgument}
         onSaveActions={saveSceneActions}
         onAskAi={openSceneAssistant}
+        readOnly={!canEditScript}
       />
       <BoardFooter />
     </BoardLayout>

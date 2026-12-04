@@ -105,6 +105,64 @@ textarea:focus-visible {
   font-weight: 400;
 }
 
+.wardrobe-route {
+  place-items: start center;
+}
+
+.wardrobe-route-card {
+  width: min(100%, 760px);
+}
+
+.wardrobe-route-card h2 {
+  margin-top: 28px;
+}
+
+.wardrobe-route-label,
+.wardrobe-route-option {
+  display: block;
+  margin: 10px 0;
+}
+
+.wardrobe-route-label select {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  margin-top: 5px;
+  padding: 8px;
+  border: 1px solid rgba(235, 239, 247, 0.12);
+  border-radius: 5px;
+  background: #101218;
+  color: #f4f3ef;
+}
+
+.wardrobe-route .auth-form .wardrobe-route-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wardrobe-route .auth-form input[type="checkbox"] {
+  width: auto;
+  min-height: 0;
+  padding: 0;
+}
+
+.wardrobe-route-list {
+  padding-left: 20px;
+}
+
+.wardrobe-route-list li {
+  margin: 10px 0;
+  overflow-wrap: anywhere;
+}
+
+.wardrobe-route-list img {
+  display: block;
+  max-width: 160px;
+  max-height: 160px;
+  object-fit: contain;
+}
+
 .auth-description,
 .auth-local-note {
   color: #999eaa;

@@ -1,8 +1,11 @@
-import { relations } from 'drizzle-orm'
+import { relations, sql } from 'drizzle-orm'
 import type { AssistantScreen } from '../../shared/assistant-context.js'
 import type { VisualBlueprint } from '../../shared/visual-blueprint.js'
+import type { PermissionOverrides, ProductionPermissions, ProductionRole } from '../../shared/production-permissions.js'
+import type { CallSheetData } from '../../shared/call-sheet.js'
 import {
   boolean,
+  foreignKey,
   integer,
   index,
   jsonb,
@@ -11,6 +14,7 @@ import {
   text,
   timestamp,
   uuid,
+  uniqueIndex,
   varchar,
 } from 'drizzle-orm/pg-core'
 
@@ -66,8 +70,39 @@ export const verifications = pgTable('verifications', {
   index('verifications_identifier_idx').on(table.identifier),
 ])
 
+export const workspaces = pgTable('workspaces', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  name: varchar('name', { length: 200 }).notNull(),
+  personalOwnerId: text('personal_owner_id').unique().references(() => users.id, { onDelete: 'restrict' }),
+  createdByUserId: text('created_by_user_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export const workspaceMembers = pgTable('workspace_members', {
+  workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  isAdmin: boolean('is_admin').notNull().default(false),
+  role: varchar('role', { length: 40 }).$type<ProductionRole>().notNull().default('viewer'),
+  overrides: jsonb('overrides').$type<PermissionOverrides>().notNull().default({}),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  primaryKey({ columns: [table.workspaceId, table.userId] }),
+  index('workspace_members_user_idx').on(table.userId),
+])
+
+export const workspaceInvitations = pgTable('workspace_invitations', {
+  workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  invitedByUserId: text('invited_by_user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  primaryKey({ columns: [table.workspaceId, table.userId] }),
+  index('workspace_invitations_user_idx').on(table.userId),
+])
+
 export const scripts = pgTable('scripts', {
   id: uuid('id').defaultRandom().primaryKey(),
+  workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
   ownerUserId: text('owner_user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   title: varchar('title', { length: 200 }).notNull(),
   logline: text('logline').notNull().default(''),
@@ -83,6 +118,52 @@ export const scripts = pgTable('scripts', {
   index('scripts_owner_updated_idx').on(table.ownerUserId, table.updatedAt),
 ])
 
+export const productionUserAccess = pgTable('production_user_access', {
+  userId: text('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  role: varchar('role', { length: 40 }).$type<ProductionRole>().notNull().default('viewer'),
+  overrides: jsonb('overrides').$type<PermissionOverrides>().notNull().default({}),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export const projectMembers = pgTable('project_members', {
+  scriptId: uuid('script_id').notNull().references(() => scripts.id, { onDelete: 'cascade' }),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  primaryKey({ columns: [table.scriptId, table.userId] }),
+  index('project_members_user_idx').on(table.userId),
+])
+
+export const projectMemberRoles = pgTable('project_member_roles', {
+  scriptId: uuid('script_id').notNull(),
+  userId: text('user_id').notNull(),
+  role: varchar('role', { length: 40 }).$type<ProductionRole>().notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.scriptId, table.userId, table.role] }),
+  foreignKey({ name: 'project_member_roles_member_fk', columns: [table.scriptId, table.userId], foreignColumns: [projectMembers.scriptId, projectMembers.userId] }).onDelete('cascade'),
+])
+
+export const workspaceRolePermissions = pgTable('workspace_role_permissions', {
+  workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+  role: varchar('role', { length: 40 }).$type<ProductionRole>().notNull(),
+  name: varchar('name', { length: 100 }),
+  permissions: jsonb('permissions').$type<ProductionPermissions>().notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.workspaceId, table.role] }),
+  uniqueIndex('workspace_role_permissions_workspace_name_unique').on(table.workspaceId, sql`lower(${table.name})`).where(sql`${table.name} IS NOT NULL`),
+])
+
+export const projectInvitations = pgTable('project_invitations', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  scriptId: uuid('script_id').notNull().references(() => scripts.id, { onDelete: 'cascade' }),
+  createdByUserId: text('created_by_user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  tokenHash: varchar('token_hash', { length: 64 }).notNull().unique(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('project_invitations_script_idx').on(table.scriptId),
+])
+
 export const episodes = pgTable('episodes', {
   id: uuid('id').defaultRandom().primaryKey(),
   scriptId: uuid('script_id').notNull().references(() => scripts.id, { onDelete: 'cascade' }),
@@ -93,6 +174,18 @@ export const episodes = pgTable('episodes', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   index('episodes_script_position_idx').on(table.scriptId, table.position),
+])
+
+export const callSheets = pgTable('call_sheets', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  scriptId: uuid('script_id').notNull().references(() => scripts.id, { onDelete: 'cascade' }),
+  episodeId: uuid('episode_id').references(() => episodes.id, { onDelete: 'cascade' }),
+  data: jsonb('data').$type<CallSheetData>().notNull(),
+  revision: integer('revision').notNull().default(1),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex('call_sheets_project_unique').on(table.scriptId).where(sql`${table.episodeId} IS NULL`),
+  uniqueIndex('call_sheets_episode_unique').on(table.episodeId).where(sql`${table.episodeId} IS NOT NULL`),
 ])
 
 export const acts = pgTable('acts', {
@@ -339,6 +432,7 @@ export const userAiSettings = pgTable('user_ai_settings', {
 export const scriptImportJobs = pgTable('script_import_jobs', {
   id: uuid('id').primaryKey().defaultRandom(),
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
   targetScriptId: uuid('target_script_id').references(() => scripts.id, { onDelete: 'cascade' }),
   projectTitle: varchar('project_title', { length: 200 }).notNull(),
   projectType: varchar('project_type', { length: 20 }).notNull(),
@@ -573,6 +667,9 @@ export const dialogueCuesRelations = relations(dialogueCues, ({ one }) => ({
 }))
 
 export const schema = {
+  workspaces,
+  workspaceMembers,
+  workspaceInvitations,
   users,
   sessions,
   accounts,
