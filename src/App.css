@@ -1581,20 +1581,10 @@ select.form-control {
   gap: 13px;
 }
 
-.timeline-list::before {
-  position: absolute;
-  top: 8px;
-  bottom: 8px;
-  left: 29px;
-  width: 1px;
-  background: linear-gradient(180deg, rgba(219, 184, 120, 0.52), rgba(235, 239, 247, 0.07));
-  content: '';
-}
-
 .timeline-scene {
   position: relative;
   display: grid;
-  grid-template-columns: 61px 112px minmax(0, 1fr);
+  grid-template-columns: 112px minmax(0, 1fr);
   align-items: start;
   gap: 10px;
   padding: 9px;
@@ -1662,29 +1652,6 @@ select.form-control {
 .scene-voice-error {
   color: #efaba3;
   font-size: 12px;
-}
-
-.timeline-time-rail {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 5px;
-  padding-top: 4px;
-  color: #c0a674;
-  font-size: 8px;
-  font-variant-numeric: tabular-nums;
-}
-
-.timeline-time-rail i {
-  width: 7px;
-  height: 7px;
-  margin-left: -3px;
-  border: 2px solid #17191f;
-  border-radius: 50%;
-  background: var(--amber);
-  box-shadow: 0 0 0 1px rgba(219, 184, 120, 0.52);
 }
 
 .timeline-scene-image {
@@ -2359,12 +2326,6 @@ select.form-control {
   line-height: 1.5;
 }
 
-.scene-timing-fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 9px;
-}
-
 .field-label input:focus,
 .field-label textarea:focus,
 .add-prop-form input:focus {
@@ -2810,21 +2771,13 @@ select.form-control {
   }
 
   .timeline-scene {
-    grid-template-columns: 48px 78px minmax(0, 1fr);
+    grid-template-columns: 78px minmax(0, 1fr);
     gap: 7px;
     padding: 7px;
   }
 
-  .timeline-list::before {
-    left: 23px;
-  }
-
   .timeline-scene-image {
     height: 72px;
-  }
-
-  .timeline-time-rail {
-    font-size: 7px;
   }
 
   .conversation-message {

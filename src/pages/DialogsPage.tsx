@@ -5,7 +5,7 @@ import { useWorkspacePage } from './workspace-context'
 
 export function DialogsPage() {
   const {
-    script, loadError, filteredScenes, scenes, isDramaEpisodeView, speakers, characters,
+    script, loadError, filteredScenes, scenes, speakers, characters,
     updateSceneVoice, busyVoiceScenes, sceneVoiceError,
     editDialogue, removeDialogue, reorderDialogue, createArgumentOverlap,
     editArgumentOverlap, ungroupArgument, saveSceneActions, openSceneAssistant, canEditScript,
@@ -18,8 +18,6 @@ export function DialogsPage() {
       <TimelineView
         scenes={filteredScenes}
         allScenes={scenes}
-        runtimeSeconds={script?.runtimeSeconds ?? 7200}
-        runtimeLabel={isDramaEpisodeView ? 'EPISODE RUNTIME' : 'FEATURE RUNTIME'}
         speakers={speakers}
         characters={characters}
         onUpdateSceneVoice={updateSceneVoice}

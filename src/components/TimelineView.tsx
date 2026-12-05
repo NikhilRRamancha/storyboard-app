@@ -1,5 +1,4 @@
 import { Fragment, useRef, useState } from 'react'
-import { formatTime } from '../data/timeline'
 import { useWorkspaceStore } from '../stores/workspace'
 import { characterHasDialogue, characterMatchesCue, speakerMatchesCharacter } from '../lib/sceneCharacters'
 import type { CharacterRecord, DialogueCueRecord, SceneAction, SceneView } from '../types/script'
@@ -8,13 +7,6 @@ import { Icon, Photo } from './StoryboardPrimitives'
 function actorClass(speaker: string) {
   const slug = speaker.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
   return `actor-${slug}`
-}
-
-function scrollToTimelineScene(sceneId: string) {
-  document.getElementById(`timeline-scene-${sceneId}`)?.scrollIntoView({
-    behavior: 'smooth',
-    block: 'center',
-  })
 }
 
 function ActionSlot({
@@ -98,8 +90,6 @@ function ActionSlot({
 export function TimelineView({
   scenes,
   allScenes,
-  runtimeSeconds,
-  runtimeLabel,
   emptyMessage,
   speakers,
   characters,
@@ -118,8 +108,6 @@ export function TimelineView({
 }: {
   scenes: SceneView[]
   allScenes: SceneView[]
-  runtimeSeconds: number
-  runtimeLabel: string
   emptyMessage?: string
   speakers: string[]
   characters: CharacterRecord[]
@@ -158,64 +146,8 @@ export function TimelineView({
       scene.dialogueCues.some((cue) => cue.speaker === activeSpeaker) ||
       scene.characterIds?.some((id) => activeCharacterIds.has(id)),
   )
-  const totalSeconds = Math.max(
-    runtimeSeconds,
-    ...allScenes.map((scene) => scene.startSeconds + scene.durationSeconds),
-  )
-  const rulerMarks = Array.from(
-    { length: Math.floor(totalSeconds / 1200) + 1 },
-    (_, index) => index * 1200,
-  )
-
   return (
     <div className="conversation-timeline">
-      <section className="timeline-overview">
-        <div className="timeline-overview-heading">
-          <div>
-            <span className="timeline-eyebrow">{runtimeLabel}</span>
-            <strong>{formatTime(totalSeconds)}</strong>
-          </div>
-          <span className="timeline-cue-total">
-            {allScenes.reduce((count, scene) => count + scene.dialogueCues.length, 0)} dialogue cues · {allScenes.length} scenes
-          </span>
-        </div>
-        <div className="timeline-ruler-scroll">
-          <div className="timeline-ruler" style={{ minWidth: `${Math.max(760, rulerMarks.length * 82)}px` }}>
-            <div className="timeline-ruler-labels">
-              {rulerMarks.map((mark) => (
-                <span key={mark} style={{ left: `${(mark / totalSeconds) * 100}%` }}>{formatTime(mark)}</span>
-              ))}
-            </div>
-            <div className="timeline-segments">
-              {allScenes.map((scene) => {
-                const range = { start: scene.startSeconds, end: scene.startSeconds + scene.durationSeconds }
-                const duration = scene.durationSeconds
-                return (
-                  <button
-                    className={`timeline-segment ${scene.act.toLowerCase().replace(/[^a-z]+/g, '-')}`}
-                    key={scene.id}
-                    style={{
-                      left: `${(range.start / totalSeconds) * 100}%`,
-                      width: `${(duration / totalSeconds) * 100}%`,
-                    }}
-                    title={`Scene ${scene.id}: ${scene.title} · ${formatTime(range.start)}–${formatTime(range.end)}`}
-                    aria-label={`Jump to scene ${scene.id}, ${scene.title}`}
-                    aria-pressed={scene.id === selectedId}
-                    onClick={() => {
-                      onSelect(scene.id)
-                      scrollToTimelineScene(scene.id)
-                    }}
-                  >
-                    {duration >= 240 ? String(scene.position + 1).padStart(2, '0') : ''}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-        </div>
-        <div className="timeline-scale-note"><span>00:00</span><span>SCENE RANGE OVERVIEW</span><span>{formatTime(totalSeconds)}</span></div>
-      </section>
-
       <section className="speaker-tracks" aria-label="Filter dialogue by speaker">
         <div className="speaker-tracks-heading">
           <div>
@@ -262,7 +194,6 @@ export function TimelineView({
 
       <section className="timeline-list" aria-label="Chronological scene dialogue">
         {visibleScenes.map((scene) => {
-          const range = { start: scene.startSeconds, end: scene.startSeconds + scene.durationSeconds }
           const orderedSceneCues = [...scene.dialogueCues].sort((left, right) => left.position - right.position)
           const cues = orderedSceneCues
             .filter((cue) => activeSpeaker === 'ALL' || cue.speaker === activeSpeaker)
@@ -414,18 +345,13 @@ export function TimelineView({
                 setVoiceDropScene('')
               }}
             >
-              <div className="timeline-time-rail">
-                <span>{formatTime(range.start)}</span>
-                <i />
-                <span>{formatTime(range.end)}</span>
-              </div>
               <button className="timeline-scene-image" onClick={() => onSelect(scene.id)} aria-label={`Select ${scene.title}`} aria-pressed={scene.id === selectedId}>
                 <Photo src={scene.imageUrl} alt={`Visual reference for ${scene.title}`} />
                 <span>{String(scene.position + 1).padStart(2, '0')}</span>
               </button>
               <div className="timeline-scene-body">
                 <button className="timeline-scene-title" onClick={() => onSelect(scene.id)} aria-pressed={scene.id === selectedId}>
-                  <span>{scene.act} · {formatTime(range.start)}</span>
+                  <span>{scene.act}</span>
                   <strong>{scene.title}</strong>
                   <small>{scene.location}</small>
                 </button>

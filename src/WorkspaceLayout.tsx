@@ -1632,39 +1632,6 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
             />
           </label>
 
-          <div className="scene-timing-fields">
-            <label className="field-label">
-              START TIME (MIN)
-              <input
-                type="number"
-                min="0"
-                step="1"
-                value={Math.floor(selectedScene.startSeconds / 60)}
-                onChange={(event) => {
-                  const minutes = Number(event.target.value)
-                  if (Number.isInteger(minutes) && minutes >= 0) {
-                    updateScene(selectedScene.id, { startSeconds: minutes * 60 })
-                  }
-                }}
-              />
-            </label>
-            <label className="field-label">
-              DURATION (MIN)
-              <input
-                type="number"
-                min="1"
-                step="1"
-                value={Math.floor(selectedScene.durationSeconds / 60)}
-                onChange={(event) => {
-                  const minutes = Number(event.target.value)
-                  if (Number.isInteger(minutes) && minutes > 0) {
-                    updateScene(selectedScene.id, { durationSeconds: minutes * 60 })
-                  }
-                }}
-              />
-            </label>
-          </div>
-
           <label className="field-label">
             SCENE TITLE
             <input

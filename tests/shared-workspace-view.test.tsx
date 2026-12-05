@@ -128,7 +128,7 @@ test('wardrobe viewing keeps navigation while restricting mutations', () => {
 
 test('read-only timeline shows dialogue and actions without edit or drag controls', () => {
   const render = (readOnly: boolean) => renderToStaticMarkup(<TimelineView
-    scenes={[scene]} allScenes={[scene]} runtimeSeconds={3600} runtimeLabel="RUNTIME"
+    scenes={[{ ...scene, startSeconds: 1234, durationSeconds: 190 }]} allScenes={[scene]}
     speakers={['Alex']} characters={[]} onUpdateSceneVoice={async () => true}
     busyVoiceScenes={[]} sceneVoiceError="" onEditDialogue={() => {}} onDeleteDialogue={() => {}}
     onReorderDialogue={() => {}} onCreateOverlapGroup={() => {}} onEditOverlapGroup={() => {}}
@@ -138,6 +138,8 @@ test('read-only timeline shows dialogue and actions without edit or drag control
   assert.match(viewer, /Hello/)
   assert.match(viewer, /A door opens/)
   assert.match(viewer, /quietly/)
+  assert.match(viewer, /<span>Act<\/span>/)
+  assert.doesNotMatch(viewer, /20:34|23:44|timeline-time-rail/)
   assert.doesNotMatch(viewer, />Edit</)
   assert.doesNotMatch(viewer, />Remove</)
   assert.doesNotMatch(viewer, /draggable="true"/)
