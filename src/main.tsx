@@ -7,6 +7,7 @@ import App from './App.tsx'
 import { authClient } from './lib/auth-client'
 import { useWorkspaceStore } from './stores/workspace'
 import { useAiStore } from './stores/ai'
+import { WorkspaceProvider } from './components/WorkspaceSelection'
 
 function AuthScreen() {
   const [isRegistering, setIsRegistering] = useState(false)
@@ -112,7 +113,7 @@ function Workspace({ user }: { user: { name: string; email: string } }) {
     useAiStore.getState().reset()
   }, [])
 
-  return <QueryClientProvider client={queryClient}><BrowserRouter><App user={user} /></BrowserRouter></QueryClientProvider>
+  return <QueryClientProvider client={queryClient}><WorkspaceProvider><BrowserRouter><App user={user} /></BrowserRouter></WorkspaceProvider></QueryClientProvider>
 }
 
 function AuthenticatedApp() {

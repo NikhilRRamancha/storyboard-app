@@ -1,11 +1,12 @@
 import { formatTime } from '../data/timeline'
 import { Icon } from '../components/StoryboardPrimitives'
 import { ImportJobCard, ShootingSettings } from '../components/ProjectControls'
+import { BoardNavigation } from '../components/BoardNavigation'
 import { projectPath } from '../lib/routes'
 import { useWorkspacePage } from './workspace-context'
 
 export function DramaBoardPage() {
-  const { script, characters, loadError, importJobsError, importCleanupError, visibleImportJobs, openCharacterBoard, openCreateEpisode, updateScript, updateImportJob, navigateTo, openEpisode, deleteEpisode } = useWorkspacePage()
+  const { script, characters, loadError, importJobsError, importCleanupError, visibleImportJobs, openCharacterBoard, openCreateEpisode, updateScript, updateImportJob, navigateTo, openEpisode, deleteEpisode, canEditScript } = useWorkspacePage()
   if (!script || script.projectType !== 'drama') {
     return <div className="workspace-scroll projects-scroll"><p className="projects-message" role="status">Opening drama board…</p></div>
   }
@@ -21,14 +22,15 @@ export function DramaBoardPage() {
           <button className="button button-outline" onClick={() => openCharacterBoard()}>
             <Icon name="users" size={16} /> Character board{characters.length > 0 ? ` (${characters.length})` : ''}
           </button>
-          <button className="button button-primary" onClick={openCreateEpisode}>
+          <button className="button button-primary" onClick={openCreateEpisode} disabled={!canEditScript}>
             <Icon name="plus" size={17} /> Add episode
           </button>
         </div>
       </section>
+      <BoardNavigation />
       <section className="project-card drama-shooting-settings" aria-label="Project shooting settings">
         <div className="project-kicker">PROJECT SHOOTING SETTINGS</div>
-        <ShootingSettings script={script} onChange={updateScript} />
+        <ShootingSettings script={script} onChange={updateScript} readOnly={!canEditScript} />
       </section>
       {loadError && <p className="projects-error" role="alert">{loadError}</p>}
       {importJobsError && <p className="projects-error" role="alert">Could not load import status: {importJobsError.message}</p>}
@@ -38,9 +40,9 @@ export function DramaBoardPage() {
           <Icon name="film" size={24} />
           <strong>No episodes yet</strong>
           <span>Add the first episode to start building your drama board.</span>
-          <button className="button button-primary" onClick={openCreateEpisode}>
+          {canEditScript && <button className="button button-primary" onClick={openCreateEpisode}>
             <Icon name="plus" size={16} /> Add episode
-          </button>
+          </button>}
         </div>
       )}
       {(script.episodes.length > 0 || visibleImportJobs.length > 0) && (
@@ -59,7 +61,7 @@ export function DramaBoardPage() {
                 <span className="project-list-logline">{episode.title} · Acts and scenes</span>
                 <span className="project-list-open">Open episode <Icon name="arrow" size={14} /></span>
               </button>
-              <button
+              {canEditScript && <button
                 className="project-list-delete"
                 type="button"
                 aria-label={`Delete ${episode.title}`}
@@ -67,7 +69,7 @@ export function DramaBoardPage() {
                 onClick={() => void deleteEpisode(episode)}
               >
                 <Icon name="trash" size={15} />
-              </button>
+              </button>}
             </article>
           ))}
         </section>

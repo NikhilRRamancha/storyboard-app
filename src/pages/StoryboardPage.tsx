@@ -5,13 +5,13 @@ import { BoardLayout } from './BoardLayout'
 import { useWorkspacePage } from './workspace-context'
 
 export function StoryboardPage() {
-  const { view, script, loadError, search, filteredScenes, isDramaEpisodeView, selectedScene, selectedId, toggleSelectedId, actRecords, openCreateProject, addAct, openCreateScene } = useWorkspacePage()
+  const { view, script, loadError, search, filteredScenes, isDramaEpisodeView, selectedScene, selectedId, toggleSelectedId, actRecords, openCreateProject, addAct, openCreateScene, canEditScript, canEditWardrobe } = useWorkspacePage()
   if (!script && !loadError) return <div className="workspace-scroll"><p className="projects-message" role="status">Opening project…</p></div>
   return (
     <BoardLayout>
-      {view === 'wardrobe' && script ? <WardrobePage script={script} /> : <>
+      {view === 'wardrobe' && script ? <WardrobePage script={script} readOnly={!canEditWardrobe} /> : <>
         <BoardToolbar />
-        <section className={`scene-board ${view === 'list' ? 'scene-board-list' : ''}`}>
+        <section className="scene-board scene-board-list">
           {filteredScenes.map((scene) => (
             <button
               className={`scene-card ${scene.id === selectedScene?.id ? 'scene-card-selected' : ''}`}
@@ -52,10 +52,10 @@ export function StoryboardPage() {
                     : isDramaEpisodeView ? 'Add scenes to this episode storyboard.' : 'Add scenes to this storyboard.'
                 : 'Create a project to start building your story.'}</span>
               {!script && <button className="button button-primary" onClick={openCreateProject}>Create project</button>}
-              {script && !search && actRecords.length === 0 && (
+              {script && canEditScript && !search && actRecords.length === 0 && (
                 <button className="button button-primary" onClick={() => void addAct()}>Add act</button>
               )}
-              {script && !search && actRecords.length > 0 && (
+              {script && canEditScript && !search && actRecords.length > 0 && (
                 <button className="button button-primary" onClick={openCreateScene}>Add scene</button>
               )}
             </div>

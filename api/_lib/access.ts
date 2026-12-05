@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import { getDatabase } from './db.js'
 import { toDialogueRecord } from './character-storage.js'
+import { getProjectAccess } from './production-access.js'
 import { acts, characters, dialogueCues, episodes, sceneActions, sceneCharacters, sceneElements, scenes, scripts } from './schema.js'
 
 export async function getOwnedScript(userId: string, scriptId: string) {
@@ -80,7 +81,16 @@ export async function getOwnedCharacter(userId: string, characterId: string) {
 export async function getFullScript(userId: string, scriptId: string, episodeId?: string) {
   const script = await getOwnedScript(userId, scriptId)
   if (!script) return null
+  return loadFullScript(script, episodeId)
+}
 
+export async function getViewableFullScript(userId: string, scriptId: string, episodeId?: string) {
+  if (!(await getProjectAccess(userId, scriptId))?.permissions.viewScript) return null
+  const [script] = await getDatabase().select().from(scripts).where(eq(scripts.id, scriptId)).limit(1)
+  return script ? loadFullScript(script, episodeId) : null
+}
+
+async function loadFullScript(script: typeof scripts.$inferSelect, episodeId?: string) {
   const db = getDatabase()
   const scriptEpisodes = script.projectType === 'drama'
     ? await db.select().from(episodes).where(eq(episodes.scriptId, script.id)).orderBy(asc(episodes.position))

@@ -1,9 +1,10 @@
-import { and, eq } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { requireUserId } from '../../_lib/auth.js'
 import { toWardrobeRecord, uploadCharacterAsset } from '../../_lib/character-storage.js'
 import { getDatabase } from '../../_lib/db.js'
 import { getStringParam, handleApiError, methodNotAllowed } from '../../_lib/http.js'
+import { getProjectAccess } from '../../_lib/production-access.js'
 import { scripts, wardrobeItems } from '../../_lib/schema.js'
 import { imageContentTypes, readUpload, UploadRequestError, validateUploadHeaders } from '../../_lib/upload.js'
 
@@ -23,10 +24,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (req.method !== 'PUT') return methodNotAllowed(res, ['PUT'])
     const db = getDatabase()
     const [item] = await db.select({ item: wardrobeItems }).from(wardrobeItems)
-      .innerJoin(scripts, eq(wardrobeItems.scriptId, scripts.id))
-      .where(and(eq(wardrobeItems.id, wardrobeId), eq(scripts.ownerUserId, userId)))
+      .where(eq(wardrobeItems.id, wardrobeId))
       .limit(1)
-    if (!item) return res.status(404).json({ error: 'Wardrobe item not found.' })
+    if (!item || !(await getProjectAccess(userId, item.item.scriptId))?.permissions.editWardrobe) {
+      return res.status(404).json({ error: 'Wardrobe item not found.' })
+    }
 
     const contentType = validateUploadHeaders(req.headers, {
       contentTypes: imageContentTypes,

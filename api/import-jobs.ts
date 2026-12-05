@@ -10,8 +10,10 @@ import { scriptImportSchema } from './_lib/validation.js'
 import { maxAiScriptScenes } from '../shared/import-jobs.js'
 import { splitScreenplayScenes } from '../shared/screenplay-split.js'
 import { parseScreenplay } from '../src/lib/screenplay.js'
+import { ensurePersonalWorkspace, getWorkspaceMember } from './_lib/workspaces.js'
 
 const createJobSchema = z.object({
+  workspaceId: z.string().uuid().optional(),
   targetScriptId: z.string().uuid().optional(),
   projectTitle: z.string().trim().min(1).max(200),
   projectType: z.enum(['movie', 'reel', 'drama']),
@@ -23,6 +25,7 @@ const createJobSchema = z.object({
 
 const publicFields = {
   id: scriptImportJobs.id,
+  workspaceId: scriptImportJobs.workspaceId,
   targetScriptId: scriptImportJobs.targetScriptId,
   projectTitle: scriptImportJobs.projectTitle,
   projectType: scriptImportJobs.projectType,
@@ -47,6 +50,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
     if (req.method === 'POST') {
       const input = createJobSchema.parse(req.body)
+      const target = input.targetScriptId ? await getOwnedScript(userId, input.targetScriptId) : undefined
+      if (input.targetScriptId && (!target || target.projectType !== 'drama')) return res.status(404).json({ error: 'Drama project not found.' })
+      const workspaceId = input.workspaceId ?? target?.workspaceId ?? (await ensurePersonalWorkspace(userId)).id
+      if (!(await getWorkspaceMember(userId, workspaceId))) return res.status(403).json({ error: 'Workspace access is required.' })
       const chunks = input.useAi ? splitScreenplayScenes(input.sourceText) : []
       const sceneCount = input.useAi ? chunks.length : parseScreenplay(input.sourceText).length
       if (sceneCount === 0) return res.status(422).json({ error: 'No scene headings were found.' })
@@ -57,12 +64,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(400).json({ error: 'The parsed scenes do not match the source.' })
       }
       if (input.targetScriptId) {
-        const script = await getOwnedScript(userId, input.targetScriptId)
-        if (!script || script.projectType !== 'drama') return res.status(404).json({ error: 'Drama project not found.' })
+        if (target?.workspaceId !== workspaceId) return res.status(404).json({ error: 'Drama project not found.' })
         if (input.projectType !== 'drama') return res.status(400).json({ error: 'Episodes can only be imported into drama projects.' })
       }
       const [job] = await db.insert(scriptImportJobs).values({
         ...input,
+        workspaceId,
         userId,
         targetScriptId: input.targetScriptId ?? null,
         parsedScenes: input.parsedScenes ?? [],

@@ -10,7 +10,9 @@ A React, Vite, and TypeScript storyboard app with a Node.js API designed for Ver
 - **Authentication:** Self-hosted Better Auth. User profiles, password hashes, sessions, and verification records live in the app's PostgreSQL database; sessions use secure HTTP-only cookies. No hosted identity provider is used.
 - **API:** Vercel Node.js functions under `api/`, protected by Better Auth database-backed sessions.
 - **Database:** PostgreSQL via Drizzle ORM and Postgres.js. Use a local PostgreSQL database for development and a separate Neon PostgreSQL database for production; both use the same schema and migrations.
-- **Ownership:** Every script belongs to the registered app user who created it. API reads and writes are scoped to that owner.
+- **Workspaces and collaboration:** Projects belong to a workspace and retain their individual owner. Each registered account gets a personal workspace; users can create additional workspaces or accept in-app invitations from their administrators. Workspace admins edit shared role permissions in Settings → Roles. Project owners, project admins, and workspace admins manage project membership and assign one or more roles per user in project settings. Permissions combine across a user's roles and changes to a role apply throughout its workspace. Settings → Users lists only project owners and members in the selected workspace, without project roles. Individual permission overrides are no longer applied; existing override data remains in the database but must be reviewed before migration because access can change. Project owners retain full access. Project-user management is reserved for project admins and workspace admins regardless of editable role permissions.
+- **Access limitations:** Assigned project members can view scripts, characters, and wardrobe. Shared script and character editing is not yet implemented, even when a role grants those edit permissions; wardrobe editing follows the assigned roles. Workspace admins who are not project members can manage project settings but cannot view project content. Workspace invitations are in-app only, require an existing account, and do not send or verify email. Route guards alone do not secure APIs.
+- **Project users:** In project settings, use **Add workspace member** to assign an existing workspace member and select their roles. Use the edit icon in the users table to change roles or remove a member from the project.
 - **Data model:** Scripts contain ordered acts, acts contain ordered scenes, and scenes contain ordered dialogue cues and character assignments. Dialogue cues can be linked to a character and include delivery notes and an optional MP3 sample. Drama characters can be shared at project level or scoped to one episode.
 - **Assets:** Character portraits, voice samples, and dialogue MP3 files are stored privately in Neon Object Storage; scene reference images remain URL-based.
 
@@ -26,7 +28,9 @@ Queued imports survive browser closure and worker restarts, but processing pause
 
 The Conversation timeline lets you add and edit dialogue in a form, select a character, write the line and delivery tone, optionally upload an MP3 (4 MB max), and drag dialogue bubbles to reorder them within a scene. Select adjacent bubbles and group them as an overlapping argument; each later bubble shows the preceding speaker's words up to the interruption point above the new line. Click the preceding line to set or adjust each cut-in, and ungroup it to return to regular dialogue.
 
-Open the Conversation timeline at `/<project-id>/dialogs`, or `/<project-id>/<episode-id>/dialogs` for a drama episode. The view switch and browser history navigate between the timeline and storyboard.
+The scene board uses a list layout. Use the board navigation to open the Conversation timeline or Call sheet. Their URLs are `/<project-id>/dialogs` and `/<project-id>/call-sheet`, with an episode ID inserted after the project ID for drama episodes.
+
+Each project and each drama episode has one call sheet. Select the scenes to shoot, set their schedule, and enter shoot details, cast and crew call times, production notes, parking, and emergency information. All assigned project members can view it; edits require the **Edit call sheet** role permission. Project owners can always edit. Existing saved role permissions do not gain this new permission automatically; a workspace administrator can grant it in Settings → Roles. Unsaved drafts survive navigation within the app, and conflicting saves require reloading the latest sheet.
 
 Drag a voice from **Voices in the story** onto a scene, or use the scene's **Add voice** menu. Scene voice tags are saved as character assignments; a character with dialogue in the scene cannot be removed until their dialogue is removed. Removing a character also removes their scene wardrobe assignments. Creating a character in the dialogue form or saving dialogue assigns that character to the scene.
 
@@ -99,9 +103,17 @@ To allow this worker to call a local Ollama instance, explicitly set `IMPORT_WOR
 
 ## API overview
 
-- `GET/POST /api/scripts` — list owned scripts and create a script.
+- `GET/POST/PATCH /api/workspaces` — list workspaces and pending invitations, create a workspace, or accept/decline an invitation for the signed-in user.
+- `GET/POST /api/workspace-team?workspaceId=...` — workspace administrator only; view workspace members and pending invitations or invite an existing account by email.
+- `GET/PATCH /api/production-users?workspaceId=...` — workspace administrator only; list distinct project owners and members in that workspace, or set a workspace member's administrator access. Administrators cannot remove their own administrator access. For paginated GET results, pass `page` (1–1,000,000, default 1) and/or `pageSize` (1–100, default 20); the response is `{ items, page, pageSize, total, totalPages }`, with out-of-range pages clamped to the last page. GET without either pagination parameter returns an array.
+- `GET/POST/PUT /api/workspace-roles?workspaceId=...` — workspace administrator only; list, create, or edit roles and their permissions.
+- `GET/PUT/DELETE /api/project-team?projectId=...` — project owner, project admin, or workspace admin only; list workspace members and assign or remove project members with one or more roles.
+- `GET /api/project-access?scriptId=...` — return the signed-in user's effective permissions, project-management access, and basic project information.
+- `GET/POST/DELETE /api/wardrobe` — read or manage wardrobe according to project membership and wardrobe view/edit permissions. Reads include scene and character names for wardrobe assignments.
+- `PUT /api/wardrobe/:wardrobeId/image`, `PUT /api/scene-wardrobe`, and `POST/DELETE /api/wardrobe-outfits` — require wardrobe edit permission for the associated project.
+- `GET/POST /api/scripts` — list owned or assigned projects and create a script; supply `workspaceId` to scope the list or select the new project's workspace. Administrators who are not project members see management-only summaries.
 - `ALL /api/auth/*` — Better Auth email/password registration, sign-in, session, and sign-out.
-- `GET/PATCH/DELETE /api/scripts/:scriptId` — read, edit, or remove an owned script; add `?episodeId=...` to read a drama episode's acts and scenes.
+- `GET/PATCH/DELETE /api/scripts/:scriptId` — members can read scripts; only owners can edit or remove them. Add `?episodeId=...` to read a drama episode's acts and scenes.
 - `GET/POST /api/episodes?scriptId=...` — list or add episodes to a drama; new episodes require a subtitle.
 - `DELETE /api/episodes/:episodeId` — remove an episode and its acts, scenes, and dialogue.
 - `GET/POST /api/characters` — list visible characters for a script or create a project-/episode-scoped character.
@@ -126,6 +138,8 @@ To allow this worker to call a local Ollama instance, explicitly set `IMPORT_WOR
 - `PUT /api/dialogue/:cueId/audio` — upload or replace a dialogue cue's private MP3 sample (4 MB max).
 
 Projects open at `/:projectId`; drama episodes open at `/:projectId/:episodeId`. Character boards have dedicated routes at `/:projectId/characters` and `/:projectId/:episodeId/characters`. Refreshing any of these routes opens the corresponding project, episode, or character board.
+
+Assigned project members can open the same workspace and view scripts, characters, and wardrobe. Wardrobe edits require wardrobe edit access. Script and character edits remain owner-only, even when a member's role grants those edit permissions; shared editing is still under development. The separate wardrobe workspace at `/:projectId/wardrobe` shows scene and character names without exposing their full details. Project owners retain full access.
 
 ## Useful commands
 

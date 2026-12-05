@@ -2,6 +2,7 @@ export type ImportJobStatus = 'queued' | 'running' | 'failed' | 'completed'
 
 export type ImportJob = {
   id: string
+  workspaceId: string
   targetScriptId: string | null
   projectTitle: string
   projectType: 'movie' | 'reel' | 'drama'

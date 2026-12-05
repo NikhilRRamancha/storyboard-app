@@ -1,9 +1,9 @@
 import { and, eq, inArray } from 'drizzle-orm'
 import type { VercelRequest, VercelResponse } from '@vercel/node'
-import { getOwnedScene } from './_lib/access.js'
 import { requireUserId } from './_lib/auth.js'
 import { getDatabase } from './_lib/db.js'
 import { getStringParam, handleApiError, methodNotAllowed } from './_lib/http.js'
+import { getWardrobeScene } from './_lib/production-access.js'
 import { characters, sceneWardrobe, scripts, wardrobeItems } from './_lib/schema.js'
 import { pruneSceneOutfits } from './_lib/outfits.js'
 import { sceneWardrobeSchema } from './_lib/validation.js'
@@ -17,7 +17,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   try {
     if (req.method !== 'PUT') return methodNotAllowed(res, ['PUT'])
-    const scene = await getOwnedScene(userId, sceneId)
+    const scene = await getWardrobeScene(userId, sceneId)
     if (!scene) return res.status(404).json({ error: 'Scene not found.' })
     const { wardrobeIds } = sceneWardrobeSchema.parse(req.body)
     const db = getDatabase()

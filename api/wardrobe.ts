@@ -1,11 +1,11 @@
 import { and, asc, eq } from 'drizzle-orm'
 import type { VercelRequest, VercelResponse } from '@vercel/node'
-import { getOwnedScene, getOwnedScript } from './_lib/access.js'
 import { requireUserId } from './_lib/auth.js'
 import { getDatabase } from './_lib/db.js'
 import { getStringParam, handleApiError, methodNotAllowed } from './_lib/http.js'
+import { getProjectAccess } from './_lib/production-access.js'
 import { toWardrobeRecord } from './_lib/character-storage.js'
-import { sceneWardrobe, sceneWardrobeItems, scripts, wardrobeItems, wardrobeOutfitItems, wardrobeOutfits } from './_lib/schema.js'
+import { acts, characters, scenes, sceneWardrobe, sceneWardrobeItems, scripts, wardrobeItems, wardrobeOutfitItems, wardrobeOutfits } from './_lib/schema.js'
 import { createWardrobeSchema } from './_lib/validation.js'
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -18,7 +18,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (req.method === 'GET') {
       const scriptId = getStringParam(req, 'scriptId')
       if (!scriptId) return res.status(400).json({ error: 'A script ID is required.' })
-      if (!await getOwnedScript(userId, scriptId)) return res.status(404).json({ error: 'Script not found.' })
+      const access = await getProjectAccess(userId, scriptId)
+      if (!access?.permissions.viewWardrobe) return res.status(404).json({ error: 'Wardrobe not found.' })
 
       const items = await db.select().from(wardrobeItems)
         .where(eq(wardrobeItems.scriptId, scriptId))
@@ -55,20 +56,30 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         outfit.wardrobeIds.push(row.wardrobeId)
         outfits.set(row.id, outfit)
       }
+      const sceneReferences = await db.select({ id: scenes.id, name: scenes.title })
+        .from(scenes).innerJoin(acts, eq(scenes.actId, acts.id))
+        .where(eq(acts.scriptId, scriptId)).orderBy(asc(scenes.position))
+      const characterReferences = await db.select({ id: characters.id, name: characters.name })
+        .from(characters).where(eq(characters.scriptId, scriptId)).orderBy(asc(characters.position))
       return res.status(200).json({
         items: await Promise.all(items.map(toWardrobeRecord)),
         assignments,
         sceneItems,
         outfits: [...outfits.values()],
+        sceneReferences,
+        characterReferences,
       })
     }
 
     if (req.method === 'POST') {
       const input = createWardrobeSchema.parse(req.body)
-      if (!await getOwnedScript(userId, input.scriptId)) return res.status(404).json({ error: 'Script not found.' })
+      const access = await getProjectAccess(userId, input.scriptId)
+      if (!access?.permissions.editWardrobe) return res.status(404).json({ error: 'Wardrobe not found.' })
       if (input.sceneId) {
-        const scene = await getOwnedScene(userId, input.sceneId)
-        if (!scene || scene.scriptId !== input.scriptId) return res.status(404).json({ error: 'Scene not found.' })
+        const [scene] = await db.select({ id: scenes.id }).from(scenes)
+          .innerJoin(acts, eq(scenes.actId, acts.id))
+          .where(and(eq(scenes.id, input.sceneId), eq(acts.scriptId, input.scriptId))).limit(1)
+        if (!scene) return res.status(404).json({ error: 'Scene not found.' })
       }
       const [created] = await db.insert(wardrobeItems).values({
         scriptId: input.scriptId,
@@ -87,10 +98,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (!id) return res.status(400).json({ error: 'A wardrobe ID is required.' })
       const [item] = await db.select({ id: wardrobeItems.id, scriptId: wardrobeItems.scriptId })
         .from(wardrobeItems)
-        .innerJoin(scripts, eq(wardrobeItems.scriptId, scripts.id))
-        .where(and(eq(wardrobeItems.id, id), eq(scripts.ownerUserId, userId)))
+        .where(eq(wardrobeItems.id, id))
         .limit(1)
-      if (!item) return res.status(404).json({ error: 'Wardrobe item not found.' })
+      if (!item || !(await getProjectAccess(userId, item.scriptId))?.permissions.editWardrobe) {
+        return res.status(404).json({ error: 'Wardrobe item not found.' })
+      }
       await db.delete(wardrobeItems).where(eq(wardrobeItems.id, id))
       return res.status(204).end()
     }

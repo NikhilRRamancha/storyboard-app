@@ -1,5 +1,4 @@
 import { Fragment, useRef, useState } from 'react'
-import { formatTime } from '../data/timeline'
 import { useWorkspaceStore } from '../stores/workspace'
 import { characterHasDialogue, characterMatchesCue, speakerMatchesCharacter } from '../lib/sceneCharacters'
 import type { CharacterRecord, DialogueCueRecord, SceneAction, SceneView } from '../types/script'
@@ -10,21 +9,16 @@ function actorClass(speaker: string) {
   return `actor-${slug}`
 }
 
-function scrollToTimelineScene(sceneId: string) {
-  document.getElementById(`timeline-scene-${sceneId}`)?.scrollIntoView({
-    behavior: 'smooth',
-    block: 'center',
-  })
-}
-
 function ActionSlot({
   actions,
   anchorId,
   onChange,
+  readOnly = false,
 }: {
   actions: SceneAction[]
   anchorId: string | null
   onChange: (next: SceneAction[]) => void | Promise<void>
+  readOnly?: boolean
 }) {
   const [isAdding, setIsAdding] = useState(false)
   const [draft, setDraft] = useState('')
@@ -36,7 +30,7 @@ function ActionSlot({
       {actions.map((action, index) => (
         <details className="action-note" key={action.id ?? index}>
           <summary><span>ACTION</span><em>{action.text}</em></summary>
-          {editingIndex === index ? (
+          {!readOnly && editingIndex === index ? (
             <div className="action-form">
               <textarea rows={3} autoFocus value={editDraft} onChange={(event) => setEditDraft(event.target.value)} />
               <div>
@@ -54,15 +48,15 @@ function ActionSlot({
           ) : (
             <div className="action-note-body">
               <p>{action.text}</p>
-              <div>
+              {!readOnly && <div>
                 <button type="button" onClick={() => { setEditDraft(action.text); setEditingIndex(index) }}>Edit</button>
                 <button type="button" onClick={() => void onChange(actions.filter((_, i) => i !== index))}>Remove</button>
-              </div>
+              </div>}
             </div>
           )}
         </details>
       ))}
-      {isAdding ? (
+      {!readOnly && (isAdding ? (
         <div className="action-form">
           <textarea
             rows={3}
@@ -88,7 +82,7 @@ function ActionSlot({
         <button type="button" className="action-add-button" onClick={() => setIsAdding(true)}>
           <i /><span>+ Action</span><i />
         </button>
-      )}
+      ))}
     </div>
   )
 }
@@ -96,8 +90,6 @@ function ActionSlot({
 export function TimelineView({
   scenes,
   allScenes,
-  runtimeSeconds,
-  runtimeLabel,
   emptyMessage,
   speakers,
   characters,
@@ -112,11 +104,10 @@ export function TimelineView({
   onUngroupOverlapGroup,
   onSaveActions,
   onAskAi,
+  readOnly = false,
 }: {
   scenes: SceneView[]
   allScenes: SceneView[]
-  runtimeSeconds: number
-  runtimeLabel: string
   emptyMessage?: string
   speakers: string[]
   characters: CharacterRecord[]
@@ -131,6 +122,7 @@ export function TimelineView({
   onUngroupOverlapGroup: (scene: SceneView, groupId: string) => void
   onSaveActions: (scene: SceneView, actions: SceneAction[]) => void | Promise<void>
   onAskAi?: (sceneId: string) => void
+  readOnly?: boolean
 }) {
   const selectedId = useWorkspaceStore((state) => state.selectedId)
   const onSelect = useWorkspaceStore((state) => state.toggleSelectedId)
@@ -154,64 +146,8 @@ export function TimelineView({
       scene.dialogueCues.some((cue) => cue.speaker === activeSpeaker) ||
       scene.characterIds?.some((id) => activeCharacterIds.has(id)),
   )
-  const totalSeconds = Math.max(
-    runtimeSeconds,
-    ...allScenes.map((scene) => scene.startSeconds + scene.durationSeconds),
-  )
-  const rulerMarks = Array.from(
-    { length: Math.floor(totalSeconds / 1200) + 1 },
-    (_, index) => index * 1200,
-  )
-
   return (
     <div className="conversation-timeline">
-      <section className="timeline-overview">
-        <div className="timeline-overview-heading">
-          <div>
-            <span className="timeline-eyebrow">{runtimeLabel}</span>
-            <strong>{formatTime(totalSeconds)}</strong>
-          </div>
-          <span className="timeline-cue-total">
-            {allScenes.reduce((count, scene) => count + scene.dialogueCues.length, 0)} dialogue cues · {allScenes.length} scenes
-          </span>
-        </div>
-        <div className="timeline-ruler-scroll">
-          <div className="timeline-ruler" style={{ minWidth: `${Math.max(760, rulerMarks.length * 82)}px` }}>
-            <div className="timeline-ruler-labels">
-              {rulerMarks.map((mark) => (
-                <span key={mark} style={{ left: `${(mark / totalSeconds) * 100}%` }}>{formatTime(mark)}</span>
-              ))}
-            </div>
-            <div className="timeline-segments">
-              {allScenes.map((scene) => {
-                const range = { start: scene.startSeconds, end: scene.startSeconds + scene.durationSeconds }
-                const duration = scene.durationSeconds
-                return (
-                  <button
-                    className={`timeline-segment ${scene.act.toLowerCase().replace(/[^a-z]+/g, '-')}`}
-                    key={scene.id}
-                    style={{
-                      left: `${(range.start / totalSeconds) * 100}%`,
-                      width: `${(duration / totalSeconds) * 100}%`,
-                    }}
-                    title={`Scene ${scene.id}: ${scene.title} · ${formatTime(range.start)}–${formatTime(range.end)}`}
-                    aria-label={`Jump to scene ${scene.id}, ${scene.title}`}
-                    aria-pressed={scene.id === selectedId}
-                    onClick={() => {
-                      onSelect(scene.id)
-                      scrollToTimelineScene(scene.id)
-                    }}
-                  >
-                    {duration >= 240 ? String(scene.position + 1).padStart(2, '0') : ''}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-        </div>
-        <div className="timeline-scale-note"><span>00:00</span><span>SCENE RANGE OVERVIEW</span><span>{formatTime(totalSeconds)}</span></div>
-      </section>
-
       <section className="speaker-tracks" aria-label="Filter dialogue by speaker">
         <div className="speaker-tracks-heading">
           <div>
@@ -233,9 +169,10 @@ export function TimelineView({
               key={speaker}
               aria-pressed={activeSpeaker === speaker}
               onClick={() => onSpeakerChange(activeSpeaker === speaker ? 'ALL' : speaker)}
-              draggable
-              title={`Drag ${speaker} to a scene, or click to filter`}
+              draggable={!readOnly}
+              title={readOnly ? `Filter by ${speaker}` : `Drag ${speaker} to a scene, or click to filter`}
               onDragStart={(event) => {
+                if (readOnly) { event.preventDefault(); return }
                 event.dataTransfer.effectAllowed = 'copy'
                 event.dataTransfer.setData('application/x-storyboard-voice', speaker)
                 const bounds = event.currentTarget.getBoundingClientRect()
@@ -252,12 +189,11 @@ export function TimelineView({
         </div>
       </section>
       {sceneVoiceError && <p className="scene-voice-error" role="alert">{sceneVoiceError}</p>}
-      <p className="dialogue-drag-hint">Drag a voice into a scene, or use its Add voice menu.</p>
-      <p className="dialogue-drag-hint">Drop one dialogue bubble on another to group an overlapping argument. Drop between bubbles to reorder.</p>
+      {!readOnly && <p className="dialogue-drag-hint">Drag a voice into a scene, or use its Add voice menu.</p>}
+      {!readOnly && <p className="dialogue-drag-hint">Drop one dialogue bubble on another to group an overlapping argument. Drop between bubbles to reorder.</p>}
 
       <section className="timeline-list" aria-label="Chronological scene dialogue">
         {visibleScenes.map((scene) => {
-          const range = { start: scene.startSeconds, end: scene.startSeconds + scene.durationSeconds }
           const orderedSceneCues = [...scene.dialogueCues].sort((left, right) => left.position - right.position)
           const cues = orderedSceneCues
             .filter((cue) => activeSpeaker === 'ALL' || cue.speaker === activeSpeaker)
@@ -288,6 +224,7 @@ export function TimelineView({
                 anchorId={anchorId}
                 actions={sceneActions.filter(inSlot)}
                 onChange={(next) => onSaveActions(scene, [...sceneActions.filter((action) => !inSlot(action)), ...next])}
+                readOnly={readOnly}
               />
             )
           }
@@ -302,12 +239,12 @@ export function TimelineView({
               key={cue.id}
               data-cue-id={cue.id}
               data-overlap-group-id={cue.overlapGroupId ?? ''}
-              draggable={activeSpeaker === 'ALL' && !cue.overlapGroupId}
-              title={cue.overlapGroupId
+              draggable={!readOnly && activeSpeaker === 'ALL' && !cue.overlapGroupId}
+              title={readOnly ? undefined : cue.overlapGroupId
                 ? 'Drop another dialogue here to add it to this argument'
                 : activeSpeaker === 'ALL' ? 'Drop another dialogue on this bubble to group it; drop between bubbles to reorder' : undefined}
               onDragStart={(event) => {
-                if (cue.overlapGroupId) {
+                if (readOnly || cue.overlapGroupId) {
                   event.preventDefault()
                   return
                 }
@@ -316,7 +253,7 @@ export function TimelineView({
                 setDraggedCueId(cue.id)
               }}
               onDragOver={(event) => {
-                if (!draggedCueId || draggedCueId === cue.id) return
+                if (readOnly || !draggedCueId || draggedCueId === cue.id) return
                 event.preventDefault()
                 event.dataTransfer.dropEffect = 'move'
                 setDropTarget({
@@ -325,7 +262,7 @@ export function TimelineView({
                 })
               }}
               onDrop={(event) => {
-                if (!draggedCueId) return
+                if (readOnly || !draggedCueId) return
                 event.preventDefault()
                 event.stopPropagation()
                 const sourceCueId = event.dataTransfer.getData('text/plain')
@@ -356,7 +293,7 @@ export function TimelineView({
                     <strong>{cue.speaker}</strong>
                     {cue.extension && <span className="dialogue-extension">({cue.extension})</span>}
                   </div>
-                  {cue.delivery && (
+                  {cue.delivery && (readOnly ? <span className="dialogue-parenthetical">({cue.delivery})</span> : (
                     <button
                       type="button"
                       className="dialogue-parenthetical"
@@ -365,14 +302,14 @@ export function TimelineView({
                     >
                       ({cue.delivery})
                     </button>
-                  )}
+                  ))}
                   <p>{cue.line}</p>
                   {cue.audioUrl && (
                     <audio controls preload="none" src={cue.audioUrl} aria-label={`Audio sample for ${cue.speaker}`}>
                       Audio playback is not supported.
                     </audio>
                   )}
-                  {activeSpeaker === 'ALL' && (
+                  {!readOnly && activeSpeaker === 'ALL' && (
                     <div className="dialogue-actions">
                       <button onClick={() => onEditDialogue(scene, cue)}>Edit</button>
                       <button onClick={() => onDeleteDialogue(scene, cue)}>Remove</button>
@@ -389,7 +326,7 @@ export function TimelineView({
               id={`timeline-scene-${scene.id}`}
               key={scene.id}
               onDragOver={(event) => {
-                if (!draggedSpeakerRef.current || isSavingVoices) return
+                if (readOnly || !draggedSpeakerRef.current || isSavingVoices) return
                 event.preventDefault()
                 event.dataTransfer.dropEffect = 'copy'
                 setVoiceDropScene(scene.id)
@@ -398,7 +335,7 @@ export function TimelineView({
                 if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setVoiceDropScene('')
               }}
               onDrop={(event) => {
-                if (!draggedSpeakerRef.current) return
+                if (readOnly || !draggedSpeakerRef.current) return
                 event.preventDefault()
                 event.stopPropagation()
                 const speaker = event.dataTransfer.getData('application/x-storyboard-voice')
@@ -408,18 +345,13 @@ export function TimelineView({
                 setVoiceDropScene('')
               }}
             >
-              <div className="timeline-time-rail">
-                <span>{formatTime(range.start)}</span>
-                <i />
-                <span>{formatTime(range.end)}</span>
-              </div>
               <button className="timeline-scene-image" onClick={() => onSelect(scene.id)} aria-label={`Select ${scene.title}`} aria-pressed={scene.id === selectedId}>
                 <Photo src={scene.imageUrl} alt={`Visual reference for ${scene.title}`} />
                 <span>{String(scene.position + 1).padStart(2, '0')}</span>
               </button>
               <div className="timeline-scene-body">
                 <button className="timeline-scene-title" onClick={() => onSelect(scene.id)} aria-pressed={scene.id === selectedId}>
-                  <span>{scene.act} · {formatTime(range.start)}</span>
+                  <span>{scene.act}</span>
                   <strong>{scene.title}</strong>
                   <small>{scene.location}</small>
                 </button>
@@ -429,7 +361,7 @@ export function TimelineView({
                     <span className="scene-voice-tag" key={character.id}>
                       <span className={`speaker-dot ${actorClass(character.name)}`} />
                       {character.name}
-                      {!characterHasDialogue(scene, character) && (
+                      {!readOnly && !characterHasDialogue(scene, character) && (
                         <button
                           type="button"
                           aria-label={`Remove ${character.name} from ${scene.title}`}
@@ -444,7 +376,7 @@ export function TimelineView({
                       <span className={`speaker-dot ${actorClass(speaker)}`} />{speaker}
                     </span>
                   ))}
-                  <select
+                  {!readOnly && <select
                     aria-label={`Add voice to ${scene.title}`}
                     value=""
                     disabled={isSavingVoices || speakers.length === 0}
@@ -452,7 +384,7 @@ export function TimelineView({
                   >
                     <option value="">+ Add voice</option>
                     {speakers.map((speaker) => <option value={speaker} key={speaker}>{speaker}</option>)}
-                  </select>
+                  </select>}
                   {onAskAi && (
                     <button type="button" className="scene-ai-button" aria-label={`Ask the writing assistant about ${scene.title}`} onClick={() => onAskAi(scene.id)}>
                       <Icon name="spark" size={13} /> Ask AI
@@ -466,7 +398,7 @@ export function TimelineView({
                       const hoveredMessage = event.target instanceof Element
                         ? event.target.closest('.conversation-message')
                         : null
-                      if (!draggedCueId || hoveredMessage) return
+                      if (readOnly || !draggedCueId || hoveredMessage) return
                       event.preventDefault()
                       event.dataTransfer.dropEffect = 'move'
                       const candidates = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('.conversation-message'))
@@ -490,7 +422,7 @@ export function TimelineView({
                       }
                     }}
                     onDrop={(event) => {
-                      if (!draggedCueId) return
+                      if (readOnly || !draggedCueId) return
                       const hoveredMessage = event.target instanceof Element
                         ? event.target.closest('.conversation-message')
                         : null
@@ -539,7 +471,7 @@ export function TimelineView({
                                 <span>OVERLAPPING ARGUMENT</span>
                                 <strong>{run.cues.map((cue) => cue.speaker).join(' · ')}</strong>
                               </div>
-                              {activeSpeaker === 'ALL' && (
+                              {!readOnly && activeSpeaker === 'ALL' && (
                                 <div className="argument-group-actions">
                                   <button onClick={() => onEditOverlapGroup(scene, groupId)}>Adjust cut-ins</button>
                                   <button onClick={() => onUngroupOverlapGroup(scene, groupId)}>Ungroup</button>
@@ -567,7 +499,7 @@ export function TimelineView({
                     {activeSpeaker === 'ALL' && renderActionSlot(null)}
                   </>
                 )}
-                {activeSpeaker === 'ALL' && (
+                {!readOnly && activeSpeaker === 'ALL' && (
                   <button className="add-dialogue-button" onClick={() => onEditDialogue(scene)}>
                     + Add dialogue cue
                   </button>

@@ -6,7 +6,7 @@ import { Icon, Photo } from './components/StoryboardPrimitives'
 import type { WorkspacePageContext } from './pages/workspace-context'
 import { apiRequest } from './lib/api'
 import { authClient } from './lib/auth-client'
-import { characterKeys, hasImportedResult, importJobsKey, scriptKeys, useAiSettings, useCharacters, useImportJobs, useScript, useScripts, useWardrobe, wardrobeKeys } from './hooks/queries'
+import { characterKeys, hasImportedResult, importJobsKey, scriptKeys, useAiSettings, useCharacters, useImportJobs, useProjectAccess, useScript, useScripts, useWardrobe, wardrobeKeys } from './hooks/queries'
 import { characterHasDialogue, getSceneCharacters, resolveSpeakerCharacter } from './lib/sceneCharacters'
 import type { DialogueDraft, SceneDraft } from './lib/assistant-blocks'
 import { updateScriptScene } from './lib/script-scenes'
@@ -19,7 +19,7 @@ import { DialogueCueModal } from './components/DialogueCueModal'
 import { AssistantPanel } from './components/AssistantPanel'
 import { SaveOverlay } from './components/SaveOverlay'
 import { ShootingSettings } from './components/ProjectControls'
-import { characterBoardPath, dialogsPath, projectPath, resolveProjectRoute } from './lib/routes'
+import { callSheetPath, characterBoardPath, dialogsPath, projectPath, resolveProjectRoute } from './lib/routes'
 import type { ActRecord, CharacterRecord, DialogueCueRecord, EpisodeRecord, ProjectType, SceneAction, SceneElement, SceneRecord, SceneView, ScriptPatch, ScriptRecord, ScriptSummary } from './types/script'
 import { parseScreenplay, type ParsedScene } from './lib/screenplay'
 import { maxAiScriptScenes, parseAiScript } from './lib/ai-script-parse'
@@ -30,6 +30,7 @@ import { dialogueCharacterIds } from '../shared/dialogue-characters'
 import { projectFormatOptions, projectFormatValue } from '../shared/project-formats'
 import { emptyVisualBlueprint, visualBlueprintFields } from '../shared/visual-blueprint'
 import { resolveAssistantCharacters } from './lib/assistant-characters'
+import { useWorkspaceSelection } from './lib/workspace-selection'
 
 const EMPTY_ACTS: ActRecord[] = []
 const EMPTY_IMPORT_JOBS: ImportJob[] = []
@@ -96,13 +97,20 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
   const location = useLocation()
   const navigate = useNavigate()
   const route = resolveProjectRoute(location.pathname)
+  const { data: projectAccess } = useProjectAccess(route.projectId, false)
+  const canEditScript = Boolean(projectAccess?.isOwner)
+  const canEditCharacters = Boolean(projectAccess?.isOwner)
+  const canEditWardrobe = Boolean(projectAccess?.permissions.editWardrobe)
+  const canEditCallSheet = Boolean(projectAccess?.permissions.editCallSheet)
   const routeRef = useRef(route)
   const syncedPathRef = useRef(location.pathname)
   const pendingPatches = useRef(new Map<string, Partial<SceneRecord>>())
   const pendingScriptPatches = useRef(new Map<string, ScriptPatch>())
   const savingScriptPatches = useRef(new Map<string, ScriptPatch>())
   const queryClient = useQueryClient()
-  const scriptsQuery = useScripts(!route.projectId)
+  const { selected: selectedWorkspace, setSelectedId: setSelectedWorkspaceId, loading: workspaceLoading } = useWorkspaceSelection()
+  const workspaceId = selectedWorkspace?.id ?? ''
+  const scriptsQuery = useScripts(!route.projectId, workspaceId)
   const importJobsQuery = useImportJobs()
   const importJobs = importJobsQuery.data ?? EMPTY_IMPORT_JOBS
   const seenCompletedImports = useRef(new Set<string>())
@@ -127,9 +135,12 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
   const wardrobeData = useWardrobe(route.projectId).data
   const scripts = scriptsQuery.data ?? []
   const script = scriptQuery.data ?? null
+  useEffect(() => {
+    if (script?.workspaceId && script.workspaceId !== workspaceId) setSelectedWorkspaceId(script.workspaceId)
+  }, [script?.workspaceId, workspaceId, setSelectedWorkspaceId])
   const characters = charactersQuery.data ?? EMPTY_CHARACTERS
   const setScripts = (update: SetStateAction<ScriptSummary[]>) => {
-    queryClient.setQueryData<ScriptSummary[]>(scriptKeys.all, (current = []) =>
+    queryClient.setQueryData<ScriptSummary[]>([...scriptKeys.all, workspaceId], (current = []) =>
       typeof update === 'function' ? update(current) : update)
   }
   const setScript = (update: SetStateAction<ScriptRecord | null>) => {
@@ -197,8 +208,8 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
     setImportText(value)
     setAiScenes(null)
   }
-  const [view, setView] = useState<'grid' | 'list' | 'timeline' | 'characters' | 'wardrobe'>(() =>
-    route.page === 'characters' ? 'characters' : route.page === 'dialogs' ? 'timeline' : 'grid')
+  const [view, setView] = useState<'list' | 'timeline' | 'call-sheet' | 'characters' | 'wardrobe'>(() =>
+    route.page === 'characters' ? 'characters' : route.page === 'dialogs' ? 'timeline' : route.page === 'call-sheet' ? 'call-sheet' : 'list')
   const isCharacterOrWardrobeView = view === 'characters' || view === 'wardrobe'
   const [statusMessage, setSaveMessage] = useState('')
   const [hasPendingChanges, setHasPendingChanges] = useState(false)
@@ -222,19 +233,19 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
     }
   }, [importJobs, importJobsQuery.dataUpdatedAt, scriptsQuery.data, scriptQuery.data, queryClient])
   const loadError = actionError || scriptQuery.error?.message || scriptsQuery.error?.message || ''
-  const isLoading = scriptsQuery.isPending || (Boolean(route.projectId) && scriptQuery.isPending)
+  const isLoading = workspaceLoading || (Boolean(workspaceId) && scriptsQuery.isPending) || (Boolean(route.projectId) && scriptQuery.isPending)
   const saveMessage = statusMessage || (loadError ? 'Could not connect to database'
     : isLoading ? 'Connecting to script database…'
       : hasPendingChanges ? 'Unsaved changes'
         : script ? 'Loaded from database' : scripts.length === 0 ? 'Create a script to get started' : 'Loaded from database')
   const routeProjectType = scripts.find((item) => item.id === route.projectId)?.projectType
   const isDramaRoute = (script?.projectType ?? routeProjectType) === 'drama'
-  const isDramaBoard = Boolean(route.projectId && isDramaRoute && !route.episodeId && route.page !== 'dialogs')
+  const isDramaBoard = Boolean(route.projectId && isDramaRoute && !route.episodeId && (route.page === 'storyboard' || route.page === 'characters'))
   const isCharacterBoardOpen = showCharacterBoard || (isDramaBoard && route.page === 'characters')
   const isStandalonePage = route.page === 'profile' || route.page === 'settings'
   const showProjects = (!route.projectId && !isStandalonePage) || isDramaBoard
   const visibleImportJobs = importJobs.filter((job) =>
-    (isDramaBoard ? job.targetScriptId === route.projectId : !job.targetScriptId) && !hasImportedResult(job, scripts, script))
+    (!route.projectId || canEditScript) && job.workspaceId === workspaceId && (isDramaBoard ? job.targetScriptId === route.projectId : !job.targetScriptId) && !hasImportedResult(job, scripts, script))
 
   const request = useCallback(async <T,>(path: string, init?: RequestInit) => {
     return apiRequest<T>(path, init)
@@ -245,7 +256,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
     const currentRoute = routeRef.current
     routeRef.current = nextRoute
     syncedPathRef.current = path
-    setView(nextRoute.page === 'characters' ? 'characters' : nextRoute.page === 'dialogs' ? 'timeline' : 'grid')
+    setView(nextRoute.page === 'characters' ? 'characters' : nextRoute.page === 'dialogs' ? 'timeline' : nextRoute.page === 'call-sheet' ? 'call-sheet' : 'list')
     setIsProfileMenuOpen(false)
     if (currentRoute.projectId === nextRoute.projectId && currentRoute.episodeId === nextRoute.episodeId) return
     setSaveMessage('')
@@ -262,12 +273,16 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
     if (location.pathname !== path) void navigate(path)
   }, [location.pathname, navigate, syncRoute])
 
-  const setStoryboardView = (nextView: 'grid' | 'list' | 'timeline') => {
+  const setStoryboardView = (nextView: 'list' | 'timeline' | 'call-sheet') => {
     if (nextView === 'timeline') {
       if (route.projectId) navigateTo(dialogsPath(route.projectId, route.episodeId || undefined))
       return
     }
-    if (route.page === 'characters' || route.page === 'dialogs') {
+    if (nextView === 'call-sheet') {
+      if (route.projectId) navigateTo(callSheetPath(route.projectId, route.episodeId || undefined))
+      return
+    }
+    if (route.page === 'characters' || route.page === 'dialogs' || route.page === 'call-sheet') {
       navigateTo(projectPath(route.projectId, route.episodeId || undefined))
     }
     setView(nextView)
@@ -353,12 +368,12 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
     [scenes, characters],
   )
   const selectedScene = scenes.find((scene) => scene.id === selectedId)
-  const hasInspector = !showProjects && !isStandalonePage && !isCharacterOrWardrobeView && Boolean(selectedScene)
+  const hasInspector = !showProjects && !isStandalonePage && !isCharacterOrWardrobeView && view !== 'call-sheet' && Boolean(selectedScene)
   const assistantScreen = getAssistantScreen({
     hasProject: Boolean(route.projectId),
     isDramaBoard,
-    view,
-    hasScene: Boolean(selectedScene),
+    view: view === 'call-sheet' ? 'list' : view,
+    hasScene: view !== 'call-sheet' && Boolean(selectedScene),
   })
   const assistantScene = !isCharacterOrWardrobeView ? selectedScene : scenes.find((scene) => scene.id === selectedId)
   const aiContext = useAiStore((state) => state.context)
@@ -499,6 +514,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
       await request<ImportJob>('/api/import-jobs', {
         method: 'POST',
         body: JSON.stringify({
+          workspaceId,
           ...(isDramaBoard && script ? { targetScriptId: script.id } : {}),
           projectTitle: isDramaBoard && script ? script.title : importTitle.trim(),
           projectType: isDramaBoard ? 'drama' : importType,
@@ -711,7 +727,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
 
   const openWardrobePage = () => {
     if (!script) return
-    if (route.page === 'characters' || route.page === 'dialogs') navigateTo(projectPath(script.id, route.episodeId || undefined))
+    if (route.page === 'characters' || route.page === 'dialogs' || route.page === 'call-sheet') navigateTo(projectPath(script.id, route.episodeId || undefined))
     setView('wardrobe')
   }
 
@@ -894,7 +910,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
     })
   }
 
-  const openSceneAssistant = !isStandalonePage && aiSettings?.verified && script
+  const openSceneAssistant = !isStandalonePage && canEditScript && aiSettings?.verified && script
     ? (sceneId: string) => {
       setSelectedId(sceneId)
       setShowAssistant(true)
@@ -919,7 +935,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
     try {
       const created = await request<ScriptSummary>('/api/scripts', {
         method: 'POST',
-        body: JSON.stringify({ title, projectType: newProjectType, aiVideo: newAiVideo }),
+        body: JSON.stringify({ workspaceId, title, projectType: newProjectType, aiVideo: newAiVideo }),
       })
       setScripts((current) => [created, ...current])
       setShowCreateProject(false)
@@ -967,7 +983,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
       }
       created = await request<ScriptSummary>('/api/scripts', {
         method: 'POST',
-        body: JSON.stringify({ title: input.title, logline: input.logline, projectType: input.projectType, aiVideo: input.aiVideo }),
+        body: JSON.stringify({ workspaceId, title: input.title, logline: input.logline, projectType: input.projectType, aiVideo: input.aiVideo }),
       })
 
       let episode: EpisodeRecord | undefined
@@ -1364,7 +1380,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
   }
 
   const filterAct = (act: string) => {
-    setStoryboardView('grid')
+    setStoryboardView('list')
     setActiveAct(act)
     if (act !== 'ALL SCENES' && selectedScene && selectedScene.act !== act) setSelectedId('')
   }
@@ -1394,9 +1410,10 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
             value={script?.title ?? ''}
             placeholder="No script selected"
             disabled={!script}
+            readOnly={!canEditScript}
             onChange={(event) => updateScript({ title: event.target.value })}
           />
-          <ShootingSettings script={script} onChange={updateScript} />
+          <ShootingSettings script={script} onChange={updateScript} readOnly={!canEditScript} />
         </div>
 
         <div className="sidebar-section-heading">
@@ -1423,7 +1440,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
               <span className="act-count">{count}</span>
             </button>
           ))}
-          <button className="act-link add-act-link" disabled={!script || (isDramaProject && !route.episodeId)} onClick={() => void addAct()}>
+          <button className="act-link add-act-link" disabled={!script || !canEditScript || (isDramaProject && !route.episodeId)} onClick={() => void addAct()}>
             <span className="act-dot" /><span>+ Add act</span>
           </button>
         </nav>
@@ -1437,7 +1454,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
               className={`scene-nav-item ${scene.id === (isCharacterOrWardrobeView ? selectedId : selectedScene?.id) ? 'selected' : ''}`}
               aria-pressed={scene.id === selectedId}
               onClick={() => {
-                if (!isCharacterOrWardrobeView) setStoryboardView('grid')
+                if (!isCharacterOrWardrobeView) setStoryboardView('list')
                 toggleSelectedId(scene.id)
               }}
             >
@@ -1487,16 +1504,17 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
                 </>}
           </div>
           <div className="topbar-actions">
-            {!isStandalonePage && aiSettings?.verified && <button
+            {route.projectId && !canEditScript && <span className="shared-project-readonly">Script and characters are read-only</span>}
+            {!isStandalonePage && (!route.projectId || canEditScript) && aiSettings?.verified && <button
                 className="button button-outline"
-                disabled={!showProjects && !script}
+                disabled={!selectedWorkspace || (!showProjects && !script)}
                 onClick={() => setShowAssistant((open) => !open)}
               >
                 <Icon name="spark" size={16} /> Assistant
               </button>}
-            {showProjects && !isStandalonePage && <button
+            {showProjects && !isStandalonePage && (!route.projectId || canEditScript) && <button
                 className="button button-outline"
-                disabled={Boolean(route.projectId) && !script}
+                disabled={!selectedWorkspace || (Boolean(route.projectId) && !script)}
                 onClick={openImport}
               >
                 <Icon name="plus" size={16} /> Import script
@@ -1563,7 +1581,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
 
       <main className="workspace">
         <Outlet context={{
-          user, route, script, scripts, characters, isDramaBoard, isDramaEpisodeView, currentEpisode,
+          user, route, script, scripts, characters, canEditScript, canEditCharacters, canEditWardrobe, canEditCallSheet, isDramaBoard, isDramaEpisodeView, currentEpisode,
           loadError, importJobsError: importJobsQuery.error, importCleanupError, visibleImportJobs, isLoading,
           view, activeAct, setActiveAct, search, setSearch, scenes, filteredScenes, selectedScene, selectedId,
           toggleSelectedId, actRecords, speakers, wardrobeItemCount, characterCount, navigateTo, updateScript,
@@ -1575,7 +1593,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
         } satisfies WorkspacePageContext} />
       </main>
 
-      {!showProjects && !isStandalonePage && !isCharacterOrWardrobeView && selectedScene && (
+      {!showProjects && !isStandalonePage && !isCharacterOrWardrobeView && view !== 'call-sheet' && selectedScene && (
         <aside className="inspector">
           <div className="inspector-header">
             <div>
@@ -1588,13 +1606,13 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
                   <Icon name="spark" size={13} /> Ask AI
                 </button>
               )}
-              <button
+              {canEditScript && <button
                 className="remove-scene-button"
                 aria-label={`Remove scene ${selectedScene.title}`}
                 onClick={() => void removeScene(selectedScene.id)}
               >
                 <Icon name="trash" size={14} /> Remove scene
-              </button>
+              </button>}
               <span className="inspector-indicator" aria-hidden="true"><Icon name="film" size={17} /></span>
             </div>
           </div>
@@ -1603,6 +1621,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
             <Photo src={selectedScene.imageUrl} alt={`Reference for ${selectedScene.title}`} />
             <span className="photo-caption"><Icon name="image" size={13} /> VISUAL REFERENCE</span>
           </div>
+          <fieldset className="inspector-edit-fields" disabled={!canEditScript}>
           <label className="field-label photo-url-label">
             PHOTO URL
             <input
@@ -1612,39 +1631,6 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
               onChange={(event) => updateScene(selectedScene.id, { imageUrl: event.target.value })}
             />
           </label>
-
-          <div className="scene-timing-fields">
-            <label className="field-label">
-              START TIME (MIN)
-              <input
-                type="number"
-                min="0"
-                step="1"
-                value={Math.floor(selectedScene.startSeconds / 60)}
-                onChange={(event) => {
-                  const minutes = Number(event.target.value)
-                  if (Number.isInteger(minutes) && minutes >= 0) {
-                    updateScene(selectedScene.id, { startSeconds: minutes * 60 })
-                  }
-                }}
-              />
-            </label>
-            <label className="field-label">
-              DURATION (MIN)
-              <input
-                type="number"
-                min="1"
-                step="1"
-                value={Math.floor(selectedScene.durationSeconds / 60)}
-                onChange={(event) => {
-                  const minutes = Number(event.target.value)
-                  if (Number.isInteger(minutes) && minutes > 0) {
-                    updateScene(selectedScene.id, { durationSeconds: minutes * 60 })
-                  }
-                }}
-              />
-            </label>
-          </div>
 
           <label className="field-label">
             SCENE TITLE
@@ -1840,8 +1826,9 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
               <button type="submit" disabled={!newProp.trim()} aria-label="Add prop"><Icon name="plus" size={17} /></button>
             </form>
           </div>
+          </fieldset>
 
-          {(hasPendingChanges || isSaving) && (
+          {canEditScript && (hasPendingChanges || isSaving) && (
             <SaveOverlay isSaving={isSaving} hasPendingChanges={hasPendingChanges} onSave={() => void saveChanges()} />
           )}
 
@@ -1851,7 +1838,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
           </div>
         </aside>
       )}
-      {(showProjects || !selectedScene) && !isStandalonePage && (hasPendingChanges || isSaving) && (
+      {(!route.projectId || canEditScript) && (showProjects || !selectedScene) && !isStandalonePage && (hasPendingChanges || isSaving) && (
         <SaveOverlay floating isSaving={isSaving} hasPendingChanges={hasPendingChanges} onSave={() => void saveChanges()} />
       )}
       {showCreateProject && (
@@ -1920,7 +1907,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
           </section>
         </div>
       )}
-      {showCreateEpisode && (
+      {canEditScript && showCreateEpisode && (
         <div
           className="project-modal-backdrop"
           onMouseDown={(event) => {
@@ -1976,7 +1963,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
           </section>
         </div>
       )}
-      {showAssistant && aiSettings?.verified && !isStandalonePage && aiContext
+      {showAssistant && (!route.projectId || canEditScript) && aiSettings?.verified && !isStandalonePage && aiContext
         && aiContext.projectId === route.projectId && aiContext.episodeId === route.episodeId
         && (!route.projectId ? (
         <AssistantPanel key="workspace" context={aiContext} onClose={() => setShowAssistant(false)} onCreateProject={createScriptFromAssistant} />
@@ -1998,7 +1985,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
           }}
         />
       ))}
-      {showImport && (
+      {(!route.projectId || canEditScript) && showImport && (
         <div
           className="project-modal-backdrop"
           onMouseDown={(event) => {
@@ -2098,7 +2085,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
           </section>
         </div>
       )}
-      {showCreateScene && (
+      {canEditScript && showCreateScene && (
         <div
           className="project-modal-backdrop"
           onMouseDown={(event) => {
@@ -2173,13 +2160,14 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
           key={`${script.id}:${route.episodeId || 'board'}`}
           variant={isDramaBoard ? 'drawer' : 'modal'}
           script={script}
+          readOnly={!canEditCharacters}
           episodeId={isDramaEpisodeView ? route.episodeId : undefined}
           scene={scenes.find((scene) => scene.id === characterBoardSceneId)}
           onClose={closeCharacterBoard}
           onSceneCharactersChange={updateSceneCharacterIds}
         />
       )}
-      {dialogueEditor && dialogueEditorScene && script && (
+      {canEditScript && dialogueEditor && dialogueEditorScene && script && (
         <DialogueCueModal
           scene={dialogueEditorScene}
           scriptId={script.id}
@@ -2191,7 +2179,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
           onAudioUploaded={updateDialogueCue}
         />
       )}
-      {argumentOverlapEditor && argumentOverlapEditorScene && argumentOverlapEditorCues.length > 1 && (
+      {canEditScript && argumentOverlapEditor && argumentOverlapEditorScene && argumentOverlapEditorCues.length > 1 && (
         <ArgumentOverlapModal
           scene={argumentOverlapEditorScene}
           cues={argumentOverlapEditorCues}
