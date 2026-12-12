@@ -12,6 +12,7 @@ dist
 dist-ssr
 *.local
 .vercel
+ai-agents/.venv/
 
 # Editor directories and files
 .vscode/*

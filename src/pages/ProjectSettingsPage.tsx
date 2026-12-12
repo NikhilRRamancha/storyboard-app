@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router-dom'
 import { type ProductionRole } from '../../shared/production-permissions'
 import { Icon } from '../components/StoryboardPrimitives'
 import { apiRequest } from '../lib/api'
+import { ProjectAgentAssignments } from '../components/ProjectAgentAssignments'
 
 type Member = { id: string; name: string; email: string; assigned: boolean; isOwner: boolean; roles: ProductionRole[] }
 type Role = { role: ProductionRole; name: string }
@@ -147,6 +148,7 @@ export function ProjectSettingsPage() {
         </div>
         {dialog && <MemberDialog member={dialog.member} members={team.data.members.filter((member) => !member.assigned)}
           available={team.data.roles} busy={busy} save={save} close={() => setDialog(null)} />}
+        <ProjectAgentAssignments projectId={projectId} />
       </>}
       {message && <p className="ai-settings-ok" role="status">{message}</p>}
     </section>

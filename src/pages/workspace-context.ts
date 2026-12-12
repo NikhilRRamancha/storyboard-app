@@ -2,7 +2,7 @@ import { useOutletContext } from 'react-router-dom'
 import type { Dispatch, SetStateAction } from 'react'
 import type { ImportJob } from '../../shared/import-jobs'
 import type { ProjectRoute } from '../lib/routes'
-import type { ActRecord, CharacterRecord, DialogueCueRecord, EpisodeRecord, SceneAction, SceneView, ScriptPatch, ScriptRecord, ScriptSummary } from '../types/script'
+import type { ActRecord, CharacterRecord, DialogueCueRecord, EpisodeRecord, SceneAction, SceneElement, SceneView, ScriptPatch, ScriptRecord, ScriptSummary } from '../types/script'
 
 export type WorkspacePageContext = {
   user: { name: string; email: string }
@@ -61,7 +61,9 @@ export type WorkspacePageContext = {
   createArgumentOverlap: (scene: SceneView, sourceCueId: string, targetCueId: string) => void
   editArgumentOverlap: (scene: SceneView, groupId: string) => void
   ungroupArgument: (scene: SceneView, groupId: string) => Promise<void>
-  saveSceneActions: (scene: SceneView, actions: SceneAction[]) => Promise<void>
+  saveSceneActions: (scene: SceneView, actions: SceneAction[]) => Promise<boolean>
+  saveSceneElements: (sceneId: string, elements: SceneElement[]) => Promise<boolean>
+  saveDialogueCue: (scene: SceneView, cue: DialogueCueRecord) => Promise<DialogueCueRecord>
 }
 
 export function useWorkspacePage() {

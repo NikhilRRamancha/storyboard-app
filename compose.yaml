@@ -16,5 +16,15 @@ services:
       timeout: 5s
       retries: 10
 
+  ai-agents:
+    build:
+      context: ./ai-agents
+    restart: unless-stopped
+    environment:
+      AI_AGENTS_SERVICE_TOKEN: ${AI_AGENTS_SERVICE_TOKEN:-}
+      AI_AGENTS_ALLOW_LOCAL_PROVIDERS: ${AI_AGENTS_ALLOW_LOCAL_PROVIDERS:-false}
+    ports:
+      - "8001:8001"
+
 volumes:
   storyboard-postgres:

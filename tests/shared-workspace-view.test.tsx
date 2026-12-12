@@ -9,6 +9,7 @@ import { TimelineView } from '../src/components/TimelineView'
 import { BoardNavigation } from '../src/components/BoardNavigation'
 import { CallSheetPage } from '../src/pages/CallSheetPage'
 import { StoryboardPage } from '../src/pages/StoryboardPage'
+import { DialogsPage } from '../src/pages/DialogsPage'
 import { emptyCallSheet } from '../shared/call-sheet'
 import type { SceneView, ScriptRecord } from '../src/types/script'
 
@@ -146,4 +147,39 @@ test('read-only timeline shows dialogue and actions without edit or drag control
   const editor = render(false)
   assert.match(editor, />Edit</)
   assert.match(editor, /draggable="true"/)
+})
+
+test('dialogs preserves writing mode and restricts 3D previews to AI formats and script editors', () => {
+  const render = (canEditScript: boolean, scenes: SceneView[], project = script) => renderToStaticMarkup(
+    <MemoryRouter><Routes><Route element={<Outlet context={{
+      route: { episodeId: '' }, view: 'timeline', script: project, loadError: '', scenes, filteredScenes: scenes,
+      characters: [], speakers: ['Alex'], busyVoiceScenes: [], sceneVoiceError: '', canEditScript,
+      canEditCharacters: canEditScript, actRecords: script.acts, activeAct: 'ALL SCENES',
+      wardrobeItemCount: 0, characterCount: 0, selectedScene: undefined,
+      updateScript: () => {}, setStoryboardView: () => {}, setActiveAct: () => {},
+      updateSceneVoice: async () => true,
+    }} />}><Route path="/" element={<DialogsPage />} /></Route></Routes></MemoryRouter>,
+  )
+  assert.match(render(true, [scene]), /aria-haspopup="dialog"/)
+  for (const projectType of ['movie', 'reel', 'drama'] as const) {
+    for (const aiVideo of [undefined, false, true]) {
+      const project = { ...script, projectType, aiVideo }
+      const editor = render(true, [scene, { ...scene, id: 'second-scene', title: 'Departure' }], project)
+      assert.match(editor, /scene-writing-launcher/)
+      if (aiVideo) {
+        assert.equal((editor.match(/aria-label="Generate AI 3D preview for /g) ?? []).length, 2)
+        assert.match(editor, /aria-label="Generate AI 3D preview for Departure"/)
+        assert.equal((editor.match(/aria-label="Open saved 3D preview for /g) ?? []).length, 2)
+      } else {
+        assert.doesNotMatch(editor, /Generate AI 3D preview|Open saved 3D preview/)
+      }
+      assert.doesNotMatch(editor, /scene-preview-launcher/)
+      assert.doesNotMatch(render(false, [scene], project), /Generate AI 3D preview|Open saved 3D preview/)
+    }
+  }
+  assert.doesNotMatch(render(false, [scene]), /Generate AI 3D preview/)
+  assert.doesNotMatch(render(false, [scene]), /Open saved 3D preview/)
+  assert.doesNotMatch(render(true, []), /Generate AI 3D preview/)
+  assert.doesNotMatch(render(false, [scene]), /scene-writing-launcher|scene-writing-mode/)
+  assert.match(render(true, []), /class="button button-primary scene-writing-launcher"[^>]*disabled=""/)
 })

@@ -28,6 +28,18 @@ Queued imports survive browser closure and worker restarts, but processing pause
 
 The Conversation timeline lets you add and edit dialogue in a form, select a character, write the line and delivery tone, optionally upload an MP3 (4 MB max), and drag dialogue bubbles to reorder them within a scene. Select adjacent bubbles and group them as an overlapping argument; each later bubble shows the preceding speaker's words up to the interruption point above the new line. Click the preceding line to set or adjust each cut-in, and ungroup it to return to regular dialogue.
 
+On the Conversation timeline (`/dialogs`), project owners can use the bottom-right **Writing mode** button to open a full-screen scene script. Choose a scene, then use the bottom composer to add dialogue with a cast member, extension, and parenthetical, or add action, subheader, shot, or intercut text. **Add to scene** (or Ctrl/Cmd + Enter) saves each entry immediately. Action is appended after the last dialogue cue; subheaders, shots, and intercuts appear before dialogue, matching the existing scene structure. Failed saves keep the entered text. Unfinished composer drafts remain available when switching scenes or closing and reopening the mode on the same page; navigating away or reloading discards those unsaved drafts.
+
+The composer uses native text fields. On a supported iPad, enable **Settings → Apple Pencil → Scribble** and use Safari to write in the bottom text box; iPadOS converts handwriting to editable text. There is no freehand ink or drawing canvas. Apple Pencil hardware behavior must be checked on an actual iPad.
+
+Each scene on `/dialogs` in **AI Movie**, **AI Reel**, and **AI Drama** projects has its own **AI 3D preview** button for project owners. Regular Movie, Reel, and Drama projects do not offer AI 3D preview or Open saved 3D; their screenplay writing mode remains available. The preview generation and storage APIs enforce the same AI-project restriction. Clicking it sends that scene's current action, dialogue, delivery notes, cast, props, screenplay elements, and camera metadata to the owner's configured AI provider in Settings. Provider charges may apply. The AI translates the script into validated character/prop blocking and camera keyframes, then opens the independent 3D editor. Missing AI setup, provider failures, and invalid plans are shown with retry; failed generation does not open a default plan. Closing during translation stops waiting in the browser, but an already-running provider request may still be billed.
+
+Generated previews are **unsaved AI drafts**. Review the assumptions, adjust blocking, then choose **Apply and save AI draft** and confirm replacement of the saved editable scene in **Cloudflare R2**. After editing, use **Save scene to R2**. The JSON contains objects, poses, camera keyframes, duration, and AI notes; it is separate from the screenplay and stored in a private, user/project/episode/scene-scoped object. Saved revisions use conditional writes to reject conflicting edits from other windows. **Open saved 3D** on each scene reopens that JSON without another AI request. Unsaved edits are not automatically uploaded; closing asks before discarding them. Earlier browser-local previews remain available through **Open saved preview instead** when generating an AI draft, but must be saved to R2 to work across devices.
+
+The editor uses lightweight mannequins and box/table/chair stand-ins, actor position/rotation/pose keyframes, an orbit workspace, camera-view preview, playback, and scrubbing. **Camera view** enlarges the animated camera framing; **Edit scene** returns to orbit editing. After saving the scene, **Export MP4** records the complete camera animation in real time at 24 fps, up to 1280×720 (or equivalent portrait/square framing), then uploads the video directly to private R2 storage. Keep the tab visible; recording stops explicitly on cancellation, hidden tabs, graphics failure, or the 250 MB limit. MP4 export requires native MP4 MediaRecorder support in a current Chrome, Edge, or Safari; unsupported browsers show an error rather than producing a mislabeled WebM. **Download saved camera-view MP4** uses a private one-hour signed link; reopening refreshes it. Editing the scene invalidates the current video association until you export again. Old exported objects remain in the private bucket for manual cleanup.
+
+Dialogue is a text reference with approximate timing when offsets are absent. MP4 exports are silent camera videos, not MP3 audio. There is no physics, realistic character animation, dialogue-audio generation, AI-generated video, or Blender export. Export JSON remains available as a local backup. Standalone demo edits on port 3001 remain browser-local; authenticated cloud saving and MP4 uploads require opening the editor from the host app.
+
 The scene board uses a list layout. Use the board navigation to open the Conversation timeline or Call sheet. Their URLs are `/<project-id>/dialogs` and `/<project-id>/call-sheet`, with an episode ID inserted after the project ID for drama episodes.
 
 Each project and each drama episode has one call sheet. Select the scenes to shoot, set their schedule, and enter shoot details, cast and crew call times, production notes, parking, and emergency information. All assigned project members can view it; edits require the **Edit call sheet** role permission. Project owners can always edit. Existing saved role permissions do not gain this new permission automatically; a workspace administrator can grant it in Settings → Roles. Unsaved drafts survive navigation within the app, and conflicting saves require reloading the latest sheet.
@@ -40,7 +52,7 @@ Choose a project camera, lens, and picture dimensions (resolution and aspect rat
 
 ## Local development
 
-Requirements: Node.js 20.9+, npm, and PostgreSQL 19. Docker Desktop is only needed if you choose the optional container.
+Requirements: Node.js 20.9+, npm, Python 3.10+, and PostgreSQL 19. Docker Desktop is only needed if you choose the optional containers.
 
 1. In PowerShell, open this folder. Create `.env.local` only if it does not already exist:
 
@@ -78,7 +90,73 @@ Requirements: Node.js 20.9+, npm, and PostgreSQL 19. Docker Desktop is only need
 
    Open `http://localhost:3000` and create an account. To import the starter film for that account, set `SEED_OWNER_EMAIL` to its registered email in `.env.local`, then run `npm run db:seed`.
 
+5. To use Storyboard Playground, set `AI_AGENTS_SERVICE_URL=http://127.0.0.1:8001` and a private, random `AI_AGENTS_SERVICE_TOKEN` in `.env.local`. Start the Python service in a second PowerShell terminal with the same token:
+
+   ```powershell
+   python -m venv ai-agents\.venv
+   .\ai-agents\.venv\Scripts\Activate.ps1
+   python -m pip install -r ai-agents\requirements.txt
+   $env:AI_AGENTS_SERVICE_TOKEN = "<same token configured in .env.local>"
+   npm run dev:ai-agents
+   ```
+
+   For an Ollama/custom local provider, also set `AI_AGENTS_ALLOW_LOCAL_PROVIDERS=true` in the Python service terminal. Do not enable this on a publicly reachable service. The Python service has no database credentials; agent profiles and project assignments live in the `storyboard_ai` PostgreSQL schema in the app database. Apply migrations with `npm run db:migrate` before using the agent screens.
+
+   Alternatively, `docker compose up ai-agents` starts the Python service. Set `AI_AGENTS_SERVICE_TOKEN` in the shell or Compose `.env` file, then use the same token in the API's `.env.local`. If the Python service runs in Docker and Ollama runs on the host, configure the provider with a host-reachable URL such as `host.docker.internal` and enable local providers only for development.
+
 `npm run dev` runs only the Vite frontend; it does not provide the API functions or import worker. Use `npm run dev:vercel` for the local Vercel frontend, API runtime, and import worker without linking a Vercel project. This command loads `.env.local` into the local runtime. Email verification and password-reset emails are not enabled because no external mail service is configured. `npm run db:generate` creates a migration after a schema change. Review and commit the generated SQL, then use `npm run db:migrate` to apply it. The pre-existing `0027`–`0029` assistant scaffold SQL files are not in the Drizzle journal or snapshot; reconcile that separate migration history before generating or applying scaffold migrations. Test migrations on an isolated database branch with a direct connection before production.
+
+### 3D preview micro-frontend
+
+The React/Three.js editor has its own dependencies and builds independently:
+
+```powershell
+npm --prefix microfrontends\scene-preview ci
+npm run dev:previs
+```
+
+Keep the host/API runner on port 3000 and the editor on port 3001. The default iframe URL preserves the host's hostname: a host on `http://localhost:3000` opens `http://localhost:3001`, while a host on `http://127.0.0.1:3000` uses `http://127.0.0.1:3001`. This avoids switching between localhost aliases, which can abort iframe navigation in the integrated browser. The editor also has a standalone demo at those URLs. Build it with `npm run build:previs`; its output is `microfrontends\scene-preview\dist`.
+
+For deployment, host the editor's static output separately over HTTPS. Set `VITE_SCENE_PREVIEW_URL` in the host build to the editor URL and `VITE_STORYBOARD_ORIGINS` in the editor build to a comma-separated list of allowed host origins (exact scheme, hostname, and port). The iframe protocol validates messages, origin, frame source, scene, and session IDs. AI calls remain in the authenticated host API; credentials are not passed to the editor.
+
+#### Cloudflare R2 credentials and CORS
+
+In Cloudflare, create a private R2 bucket. Go to **R2 object storage → Overview → Account Details → API Tokens → Manage**, create an account or user R2 token with **Object Read & Write** scoped to that bucket, and copy its **Access Key ID** and **Secret Access Key**. These are S3 credentials, not a generic Cloudflare bearer token. See [R2 authentication](https://developers.cloudflare.com/r2/api/tokens/).
+
+Add the following to the existing, Git-ignored `.env.local` without replacing its database/authentication settings, then restart `npm run dev:vercel`:
+
+```dotenv
+R2_ACCOUNT_ID=<Cloudflare account ID>
+R2_ACCESS_KEY_ID=<R2 S3 access key ID>
+R2_SECRET_ACCESS_KEY=<R2 S3 secret access key>
+R2_BUCKET_NAME=<private bucket name>
+```
+
+For production, add these same server-only variables in Vercel project environment settings. Never prefix them with `VITE_`, expose them to the iframe, or commit them. AI provider keys still belong in **Settings → AI**. Existing Neon character/wardrobe/audio storage is unchanged. This setup uses R2's default global S3 endpoint; jurisdiction-specific buckets require a corresponding endpoint configuration before use.
+
+Direct MP4 uploads also require a bucket CORS policy allowing the editor origin. Configure this in the R2 bucket's Settings, replacing development origins with the deployed editor's exact HTTPS origin in production:
+
+```json
+[
+  {
+    "AllowedOrigins": ["http://127.0.0.1:3001", "http://localhost:3001"],
+    "AllowedMethods": ["PUT"],
+    "AllowedHeaders": ["Content-Type", "If-None-Match"],
+    "ExposeHeaders": ["ETag"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
+
+Do not enable public bucket access. Editable JSON is read/written through the authenticated host API; MP4 uploads use short-lived, scene-specific signed URLs, followed by server-side size/type/container checks and conditional attachment to the saved scene. No new database migration is needed. Uploaded videos can remain unassociated if final attachment fails; retry export or clean up unused objects in R2. Missing configuration and storage failures are reported without silently falling back to browser-only cloud saves.
+
+### Storyboard Playground
+
+Open **Settings → Storyboard Playground** to create and edit personal crew agents, add skills and visual preferences, and test unsaved changes against the signed-in user's configured AI provider. Project owners, project admins, and workspace admins can assign agents from their own library in project settings. Agent configuration is stored in the separate `storyboard_ai` schema within the existing PostgreSQL database; the Python service handles test generations and does not connect to the database. The first release stores agent profiles and assignments only: assigned agents do not yet rewrite scripts or generate per-scene shot plans.
+
+The Playground is organized by production crew roles (not cast): Director, Cinematographer, Screenwriter, Editor, Production designer, Costume designer, Sound designer, Composer, and VFX supervisor. Existing custom profile roles remain visible. Select a role to see all your saved skills for it, then use **Add skill** to create reusable instructions. Create multiple profiles for different styles and select up to 20 skills per profile. Editing a shared skill affects every profile that selects it; skills cannot change roles. Existing text-only skill notes are preserved separately and are not automatically converted into executable skills. Skills are private database-backed instructions, not user-uploaded Python code or tools.
+
+Apply the `crew_skills` migration before opening the updated Playground, and restart the Python service so it accepts resolved skill instructions. The API validates skill ownership and crew role, then sends the selected instructions to Python for testing. There is no built-in skill catalog yet: each role starts empty until you add skills.
 
 ### Local import worker
 
@@ -131,6 +209,10 @@ To allow this worker to call a local Ollama instance, explicitly set `IMPORT_WOR
 - `GET/POST/PATCH/DELETE /api/import-jobs` — list and queue the signed-in user's imports, retry failed jobs, or dismiss queued/failed/completed jobs. Source text and intermediate scenes are never returned by the listing.
   Best input format is Fountain-style: blank lines between blocks, `INT. PLACE - TIME` headings, an ALL-CAPS character name on its own line, an optional `(parenthetical)`, then dialogue, and transitions like `CUT TO:`.
 - `/api/ai-settings` — per-user AI connections (provider, base URL, models, key encrypted with AES-256-GCM, never returned). `GET` lists, `POST` adds, `PUT ?id=` edits, `DELETE ?id=` removes, `POST ?action=test[&id=]` tests, `POST ?action=reorder` sets priority. The primary connection is used first and the next ones are fallbacks on failure (bad key, no credit). Only tested connections are used and the Assistant button needs one. Production requires https and rejects private hosts, so Ollama is local-dev only.
+- `GET/POST/PUT/DELETE /api/ai-agents` — manage the signed-in user's private crew-agent library. `PUT` and `DELETE` require `?id=`; assigned agents must be unassigned before deletion.
+- `GET/POST/PUT /api/ai-skills` — list, create, and edit the signed-in user's reusable crew-role skills. `PUT` requires `?id=`; skills have names, descriptions, and instructions. Profiles reference them through `skillIds`.
+- `POST /api/ai-agent-playground` — test a saved or unsaved agent configuration using the signed-in user's configured AI provider. The API forwards the request to the separate Python service; provider credentials are not sent to the browser.
+- `GET/PUT /api/project-agents?scriptId=` — project administrators view and update agent assignments. New assignments can only use agents from the acting user's library; agent instructions are not exposed by this endpoint.
 - `GET/POST/PATCH/DELETE /api/ai-drafts` — persists a signed-in writer's in-progress screenplay development state, including logline/title choices, story foundation, acts, scene goals, and chat. `?scriptId=` resumes a project-linked draft; `PATCH ?id=` links a draft to a created project or archives it.
 - `POST /api/ai-workflow` — validated local-LLM workflow tasks for title options, story foundation, act/scene outlines, and scene expansion. Responses are normalized and retried against strict JSON schemas.
 - `POST /api/ai-followups` — generates validated follow-up prompts from the current screen, question, and answer using the configured chat model.

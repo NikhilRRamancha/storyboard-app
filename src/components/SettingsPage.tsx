@@ -2,14 +2,15 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { AiSettings } from './AiSettings'
+import { AgentStudio } from './AgentStudio'
 import { ApiError, apiRequest } from '../lib/api'
 import { type PermissionKey, type ProductionPermissions, type ProductionRole } from '../../shared/production-permissions'
 import { useWorkspaceSelection } from '../lib/workspace-selection'
 
-export type SettingsTab = 'general' | 'users' | 'roles' | 'ai'
+export type SettingsTab = 'general' | 'users' | 'roles' | 'ai' | 'agents'
 const tabs: { id: SettingsTab; label: string }[] = [
   { id: 'general', label: 'General' }, { id: 'users', label: 'Users' },
-  { id: 'roles', label: 'Roles' }, { id: 'ai', label: 'AI' },
+  { id: 'roles', label: 'Roles' }, { id: 'ai', label: 'AI' }, { id: 'agents', label: 'Storyboard Playground' },
 ]
 export function isSettingsTab(value: string): value is SettingsTab {
   return tabs.some((tab) => tab.id === value)
@@ -187,6 +188,7 @@ export function SettingsPage({ tab, user }: Props) {
       {tab === 'general' && <section className="ai-settings"><h2>General</h2><p className="ai-settings-help">Workspace preferences will appear here.</p></section>}
       {(tab === 'users' || tab === 'roles') && <WorkspaceSettings tab={tab} user={user} />}
       {tab === 'ai' && <AiSettings />}
+      {tab === 'agents' && <AgentStudio />}
     </div>
   </div>
 }

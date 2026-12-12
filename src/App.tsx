@@ -25,6 +25,7 @@ const pages: Record<LayoutRoute['id'], ReactElement> = {
   'settings-users': <SettingsRoutePage />,
   'settings-roles': <SettingsRoutePage />,
   'settings-ai': <SettingsRoutePage />,
+  'settings-agents': <SettingsRoutePage />,
   'project-characters': <CharactersPage />,
   'episode-characters': <CharactersPage />,
   'project-dialogs': <DialogsPage />,

@@ -232,6 +232,20 @@
       "when": 1796327312413,
       "tag": "0035_call_sheets",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796712908019,
+      "tag": "0033_ai_agents",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796915512362,
+      "tag": "0034_crew_skills",
+      "breakpoints": true
     }
   ]
 }

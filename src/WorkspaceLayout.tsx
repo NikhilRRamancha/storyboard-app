@@ -419,8 +419,10 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
         body: JSON.stringify(elements.map(({ type, text }) => ({ type, text }))),
       })
       setScript((current) => updateScriptScene(current, sceneId, (scene) => ({ ...scene, elements: saved })))
+      return true
     } catch (error) {
       setSaveMessage(error instanceof Error ? `Could not save elements: ${error.message}` : 'Could not save elements.')
+      return false
     }
   }
 
@@ -431,8 +433,10 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
         body: JSON.stringify(actions.map(({ afterCueId, text }) => ({ afterCueId, text }))),
       })
       setScript((current) => updateScriptScene(current, scene.id, (item) => ({ ...item, actions: saved })))
+      return true
     } catch (error) {
       setSaveMessage(error instanceof Error ? `Could not save action: ${error.message}` : 'Could not save action.')
+      return false
     }
   }
 
@@ -1589,7 +1593,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
           updateImportJob, openCreateProject, openCreateEpisode, openCreateScene, openCharacterBoard,
           openCharacterPage, openWardrobePage, openScript, openEpisode, deleteProject, deleteEpisode, addAct,
           setStoryboardView, editDialogue, removeDialogue, reorderDialogue, createArgumentOverlap,
-          editArgumentOverlap, ungroupArgument, saveSceneActions,
+          editArgumentOverlap, ungroupArgument, saveSceneActions, saveSceneElements, saveDialogueCue,
         } satisfies WorkspacePageContext} />
       </main>
 

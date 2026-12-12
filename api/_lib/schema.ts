@@ -3,6 +3,7 @@ import type { AssistantScreen } from '../../shared/assistant-context.js'
 import type { VisualBlueprint } from '../../shared/visual-blueprint.js'
 import type { PermissionOverrides, ProductionPermissions, ProductionRole } from '../../shared/production-permissions.js'
 import type { CallSheetData } from '../../shared/call-sheet.js'
+import type { AiAgentPreferences } from '../../shared/ai-agents.js'
 import {
   boolean,
   foreignKey,
@@ -10,6 +11,7 @@ import {
   index,
   jsonb,
   pgTable,
+  pgSchema,
   primaryKey,
   text,
   timestamp,
@@ -429,6 +431,54 @@ export const userAiSettings = pgTable('user_ai_settings', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [index('user_ai_settings_user_idx').on(table.userId)])
 
+const storyboardAiSchema = pgSchema('storyboard_ai')
+
+export const aiAgents = storyboardAiSchema.table('agents', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ownerUserId: text('owner_user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  name: varchar('name', { length: 100 }).notNull(),
+  role: varchar('role', { length: 80 }).notNull(),
+  description: text('description').notNull().default(''),
+  instructions: text('instructions').notNull().default(''),
+  skills: jsonb('skills').$type<string[]>().notNull().default([]),
+  skillIds: jsonb('skill_ids').$type<string[]>().notNull().default([]),
+  preferences: jsonb('preferences').$type<AiAgentPreferences>().notNull().default({
+    cameraPosition: '',
+    lens: '',
+    framing: '',
+    cameraMovement: '',
+    lighting: '',
+    composition: '',
+  }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('storyboard_ai_agents_owner_updated_idx').on(table.ownerUserId, table.updatedAt),
+])
+
+export const projectAiAgentAssignments = storyboardAiSchema.table('project_agent_assignments', {
+  scriptId: uuid('script_id').notNull().references(() => scripts.id, { onDelete: 'cascade' }),
+  agentId: uuid('agent_id').notNull().references(() => aiAgents.id, { onDelete: 'cascade' }),
+  assignedByUserId: text('assigned_by_user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  primaryKey({ columns: [table.scriptId, table.agentId] }),
+  index('storyboard_ai_project_agents_agent_idx').on(table.agentId),
+])
+
+export const aiSkills = storyboardAiSchema.table('skills', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ownerUserId: text('owner_user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  name: varchar('name', { length: 100 }).notNull(),
+  role: varchar('role', { length: 80 }).notNull(),
+  description: text('description').notNull().default(''),
+  instructions: text('instructions').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('storyboard_ai_skills_owner_role_idx').on(table.ownerUserId, table.role),
+])
+
 export const scriptImportJobs = pgTable('script_import_jobs', {
   id: uuid('id').primaryKey().defaultRandom(),
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
@@ -616,6 +666,7 @@ export const usersRelations = relations(users, ({ many }) => ({
   stylePresets: many(writingStylePresets),
   usageEvents: many(aiUsageEvents),
   feedback: many(userFeedback),
+  aiAgents: many(aiAgents),
 }))
 
 export const sessionsRelations = relations(sessions, ({ one }) => ({
@@ -631,6 +682,18 @@ export const scriptsRelations = relations(scripts, ({ one, many }) => ({
   acts: many(acts),
   episodes: many(episodes),
   characters: many(characters),
+  aiAgentAssignments: many(projectAiAgentAssignments),
+}))
+
+export const aiAgentsRelations = relations(aiAgents, ({ one, many }) => ({
+  owner: one(users, { fields: [aiAgents.ownerUserId], references: [users.id] }),
+  assignments: many(projectAiAgentAssignments),
+}))
+
+export const projectAiAgentAssignmentsRelations = relations(projectAiAgentAssignments, ({ one }) => ({
+  script: one(scripts, { fields: [projectAiAgentAssignments.scriptId], references: [scripts.id] }),
+  agent: one(aiAgents, { fields: [projectAiAgentAssignments.agentId], references: [aiAgents.id] }),
+  assignedBy: one(users, { fields: [projectAiAgentAssignments.assignedByUserId], references: [users.id] }),
 }))
 
 export const episodesRelations = relations(episodes, ({ one, many }) => ({
@@ -705,4 +768,9 @@ export const schema = {
   aiUsageEvents,
   featureAdoption,
   userFeedback,
+  aiAgents,
+  aiSkills,
+  projectAiAgentAssignments,
+  aiAgentsRelations,
+  projectAiAgentAssignmentsRelations,
 }

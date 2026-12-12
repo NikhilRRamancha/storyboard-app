@@ -17,7 +17,7 @@ function ActionSlot({
 }: {
   actions: SceneAction[]
   anchorId: string | null
-  onChange: (next: SceneAction[]) => void | Promise<void>
+  onChange: (next: SceneAction[]) => void | Promise<void | boolean>
   readOnly?: boolean
 }) {
   const [isAdding, setIsAdding] = useState(false)
@@ -104,6 +104,8 @@ export function TimelineView({
   onUngroupOverlapGroup,
   onSaveActions,
   onAskAi,
+  onPreviewScene,
+  onOpenSavedPreview,
   readOnly = false,
 }: {
   scenes: SceneView[]
@@ -120,8 +122,10 @@ export function TimelineView({
   onCreateOverlapGroup: (scene: SceneView, sourceCueId: string, targetCueId: string) => void
   onEditOverlapGroup: (scene: SceneView, groupId: string) => void
   onUngroupOverlapGroup: (scene: SceneView, groupId: string) => void
-  onSaveActions: (scene: SceneView, actions: SceneAction[]) => void | Promise<void>
+  onSaveActions: (scene: SceneView, actions: SceneAction[]) => void | Promise<void | boolean>
   onAskAi?: (sceneId: string) => void
+  onPreviewScene?: (scene: SceneView) => void
+  onOpenSavedPreview?: (scene: SceneView) => void
   readOnly?: boolean
 }) {
   const selectedId = useWorkspaceStore((state) => state.selectedId)
@@ -388,6 +392,24 @@ export function TimelineView({
                   {onAskAi && (
                     <button type="button" className="scene-ai-button" aria-label={`Ask the writing assistant about ${scene.title}`} onClick={() => onAskAi(scene.id)}>
                       <Icon name="spark" size={13} /> Ask AI
+                    </button>
+                  )}
+                  {!readOnly && onPreviewScene && (
+                    <button
+                      type="button"
+                      className="scene-ai-button"
+                      aria-label={`Generate AI 3D preview for ${scene.title}`}
+                      aria-haspopup="dialog"
+                      title="Translate this scene using your configured AI provider. Provider charges may apply."
+                      onClick={() => onPreviewScene(scene)}
+                    >
+                      <Icon name="film" size={13} /> AI 3D preview
+                    </button>
+                  )}
+                  {!readOnly && onOpenSavedPreview && (
+                    <button type="button" className="scene-ai-button" aria-haspopup="dialog"
+                      aria-label={`Open saved 3D preview for ${scene.title}`} onClick={() => onOpenSavedPreview(scene)}>
+                      Open saved 3D
                     </button>
                   )}
                 </div>
