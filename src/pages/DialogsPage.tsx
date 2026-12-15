@@ -6,6 +6,7 @@ import type { SceneView } from '../types/script'
 import { BoardFooter, BoardToolbar } from '../components/BoardToolbar'
 import { SceneWritingMode } from '../components/SceneWritingMode'
 import { ScenePreviewDialog } from '../components/ScenePreviewDialog'
+import { SceneDirectionDialog } from '../components/SceneDirectionDialog'
 import { Icon } from '../components/StoryboardPrimitives'
 import { TimelineView } from '../components/TimelineView'
 import { BoardLayout } from './BoardLayout'
@@ -21,9 +22,10 @@ export function DialogsPage() {
   } = useWorkspacePage()
   const canPreviewScene = canEditScript && script?.aiVideo === true
   const [writingSceneId, setWritingSceneId] = useState<string | null>(null)
+  const [directionScene, setDirectionScene] = useState<{ scene: SceneView; projectId: string; episodeId: string } | null>(null)
   const [preview, setPreview] = useState<{
     scene: SceneView; projectId: string; episodeId: string
-    generation?: PrevisGeneration; saved?: SavedPrevisResponse; error: string; cloudError: string; savedMode: boolean
+    generation?: PrevisGeneration; saved?: SavedPrevisResponse; error: string; cloudError: string; savedMode: boolean; generating: boolean
   } | null>(null)
   const previewRequestRef = useRef<AbortController | null>(null)
   const closePreview = useCallback(() => {
@@ -40,7 +42,7 @@ export function DialogsPage() {
     const controller = new AbortController()
     previewRequestRef.current = controller
     const scope = { scene, projectId: script.id, episodeId: route.episodeId }
-    setPreview({ ...scope, error: '', cloudError: '', savedMode })
+    setPreview({ ...scope, error: '', cloudError: '', savedMode, generating: !savedMode })
     const loadSaved = async () => {
       const params = new URLSearchParams({ scriptId: script.id, sceneId: scene.id })
       if (route.episodeId) params.set('episodeId', route.episodeId)
@@ -55,7 +57,7 @@ export function DialogsPage() {
     try {
       if (savedMode) {
         const loaded = await loadSaved()
-        if (previewRequestRef.current === controller) setPreview({ ...scope, ...loaded, error: loaded.cloudError, savedMode })
+        if (previewRequestRef.current === controller) setPreview({ ...scope, ...loaded, error: loaded.cloudError, savedMode, generating: false })
         return
       }
       const generationRequest = apiRequest<unknown>('/api/ai-scene-previs', {
@@ -67,16 +69,41 @@ export function DialogsPage() {
       })
       const [response, loaded] = await Promise.all([generationRequest, loadSaved()])
       const generation = previsGenerationSchema.parse(response)
-      if (previewRequestRef.current === controller) setPreview({ ...scope, ...loaded, generation, error: '', savedMode })
+      if (previewRequestRef.current === controller) setPreview({ ...scope, ...loaded, generation, error: '', savedMode, generating: false })
     } catch (error) {
       if (previewRequestRef.current === controller) {
-        setPreview({ ...scope, cloudError: '', savedMode, error: error instanceof Error ? error.message : 'The scene could not be translated into a 3D preview.' })
+        setPreview({ ...scope, cloudError: '', savedMode, generating: false, error: error instanceof Error ? error.message : 'The scene could not be translated into a 3D preview.' })
       }
     } finally {
       if (previewRequestRef.current === controller) previewRequestRef.current = null
     }
   }
   const activePreview = canPreviewScene && preview?.projectId === script?.id && preview?.episodeId === route.episodeId ? preview : null
+  const openDirectedPreview = async (scene: SceneView, generation: PrevisGeneration) => {
+    if (!script || activePreview || previewRequestRef.current) {
+      window.alert('Close the open 3D preview before opening the directed preview.')
+      return
+    }
+    const controller = new AbortController()
+    previewRequestRef.current = controller
+    const scope = { scene, projectId: script.id, episodeId: route.episodeId }
+    setDirectionScene(null)
+    setPreview({ ...scope, error: '', cloudError: '', savedMode: true, generating: false })
+    const params = new URLSearchParams({ scriptId: script.id, sceneId: scene.id })
+    if (route.episodeId) params.set('episodeId', route.episodeId)
+    let saved: SavedPrevisResponse | undefined
+    let cloudError = ''
+    try {
+      saved = savedPrevisResponseSchema.parse(await apiRequest<unknown>(`/api/scene-previews?${params}`, { signal: controller.signal }))
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) cloudError = error instanceof Error ? error.message : 'The cloud preview could not be loaded.'
+    } finally {
+      if (previewRequestRef.current === controller) {
+        setPreview({ ...scope, generation, saved, error: '', cloudError, savedMode: false, generating: false })
+        previewRequestRef.current = null
+      }
+    }
+  }
 
   if (!script && !loadError) return <div className="workspace-scroll"><p className="projects-message" role="status">Opening project…</p></div>
   return (
@@ -99,6 +126,13 @@ export function DialogsPage() {
         onSaveActions={saveSceneActions}
         onAskAi={openSceneAssistant}
         onPreviewScene={canPreviewScene ? (scene) => void openPreview(scene) : undefined}
+        onDirectScene={canPreviewScene ? (scene) => {
+          if (activePreview) {
+            window.alert('Close the open 3D preview before directing a scene. Your preview will not be replaced.')
+            return
+          }
+          setDirectionScene({ scene, projectId: script!.id, episodeId: route.episodeId })
+        } : undefined}
         onOpenSavedPreview={canPreviewScene ? (scene) => void openPreview(scene, true) : undefined}
         readOnly={!canEditScript}
       />
@@ -133,9 +167,18 @@ export function DialogsPage() {
         saved={activePreview.saved}
         cloudError={activePreview.cloudError}
         savedMode={activePreview.savedMode}
+        generating={activePreview.generating}
         generationError={activePreview.error}
         onRetryGeneration={() => void openPreview(activePreview.scene)}
         onClose={closePreview}
+      />}
+      {script && canPreviewScene && directionScene?.projectId === script.id && directionScene.episodeId === route.episodeId && <SceneDirectionDialog
+        key={`${script.id}:${route.episodeId}:${directionScene.scene.id}`}
+        scriptId={script.id}
+        sceneId={directionScene.scene.id}
+        episodeId={route.episodeId || undefined}
+        onClose={() => setDirectionScene(null)}
+        onPreview={(generation) => void openDirectedPreview(directionScene.scene, generation)}
       />}
     </BoardLayout>
   )

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import type { AiSkillConfig, AiSkillRecord } from '../../shared/ai-agents'
+import { sameCrewRole, type AiSkillConfig, type AiSkillRecord } from '../../shared/ai-agents'
+import { directingSkillTemplates } from '../../shared/direction-skills'
 import { apiRequest } from '../lib/api'
 
 export function CrewSkillLibrary({ role, skills, loading, error, onEditingChange, onSaved }: {
@@ -12,10 +13,11 @@ export function CrewSkillLibrary({ role, skills, loading, error, onEditingChange
   onSaved: () => void
 }) {
   const client = useQueryClient()
-  const [editor, setEditor] = useState<{ id?: string; draft: AiSkillConfig } | null>(null)
+  const [editor, setEditor] = useState<{ id?: string; draft: AiSkillConfig; isStarter?: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [status, setStatus] = useState('')
+  const directingStarter = directingSkillTemplates.find((template) => sameCrewRole(template.role, role))
 
   function edit(skill?: AiSkillRecord) {
     setEditor({ id: skill?.id, draft: skill
@@ -30,6 +32,14 @@ export function CrewSkillLibrary({ role, skills, loading, error, onEditingChange
     setEditor(null)
     setSaveError('')
     onEditingChange(false)
+  }
+
+  function useDirectingStarter() {
+    if (!directingStarter) return
+    setEditor({ draft: { ...directingStarter }, isStarter: true })
+    setSaveError('')
+    setStatus('')
+    onEditingChange(true)
   }
 
   async function save() {
@@ -57,6 +67,8 @@ export function CrewSkillLibrary({ role, skills, loading, error, onEditingChange
       <h3 id="crew-skills-heading" className="ai-settings-subtitle">{role} skills</h3>
       <button type="button" className="button button-outline" disabled={Boolean(editor) || loading || Boolean(error)}
         onClick={() => edit()}>Add skill</button>
+      {directingStarter && <button type="button" className="button button-outline"
+        disabled={Boolean(editor) || loading || Boolean(error)} onClick={useDirectingStarter}>Use directing starter</button>}
     </div>
     <p className="ai-settings-help">Your reusable skills for this role. Editing a skill updates it for every profile that uses it. Select skills for each profile below.</p>
     {loading && <p role="status">Loading skills...</p>}
@@ -71,7 +83,9 @@ export function CrewSkillLibrary({ role, skills, loading, error, onEditingChange
       </li>)}</ul>)}
     {editor && <form className="ai-settings-form crew-skill-editor" onSubmit={(event) => { event.preventDefault(); void save() }}>
       <h4>{editor.id ? 'Edit skill' : 'Create skill'} for {role}</h4>
-      <p className="ai-settings-help">Save or cancel this skill before switching crew roles.</p>
+      <p className="ai-settings-help">{editor.isStarter
+        ? 'Review and edit this starter before saving. It will not be saved or assigned to a profile unless you choose Save skill.'
+        : 'Save or cancel this skill before switching crew roles.'}</p>
       <fieldset disabled={busy} className="crew-editor-fields">
         <label>Skill name <input className="form-control" required maxLength={100} value={editor.draft.name}
           onChange={(event) => setEditor({ ...editor, draft: { ...editor.draft, name: event.target.value } })} /></label>

@@ -1,9 +1,22 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { ZodError } from 'zod'
 
 export function methodNotAllowed(res: VercelResponse, methods: string[]) {
   res.setHeader('Allow', methods.join(', '))
   return res.status(405).json({ error: `Method not allowed. Use: ${methods.join(', ')}.` })
+}
+
+export function abortOnDisconnect(req: IncomingMessage, res: ServerResponse) {
+  const controller = new AbortController()
+  const disconnect = () => { if (!res.writableEnded) controller.abort() }
+  req.on('aborted', disconnect)
+  res.on('close', disconnect)
+  if (req.aborted || res.destroyed) disconnect()
+  return {
+    signal: controller.signal,
+    dispose: () => { req.off('aborted', disconnect); res.off('close', disconnect) },
+  }
 }
 
 export function handleApiError(error: unknown, res: VercelResponse) {

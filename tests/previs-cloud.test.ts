@@ -1,17 +1,19 @@
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import { randomBytes } from 'node:crypto'
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
 import { PreviewStore, getPreviewStore, previewObjectPrefix, PreviewStorageError } from '../api/_lib/previs-storage'
-import { createPrevisDocument, previsMessageSchema, type PrevisScene, type SavedPrevis } from '../shared/previs'
+import { createPrevisDocument, previsMessageSchema, splitPrevisShot, type PrevisScene, type SavedPrevis } from '../shared/previs'
+import { builtInPrevisShapes } from '../shared/previs-shapes'
 import { chooseMp4MimeType, recordingDimensions } from '../microfrontends/scene-preview/src/record-camera'
 
 const scene: PrevisScene = {
   id: 'scene', title: 'Arrival', location: 'Studio', action: 'Alex walks to the chair.', duration: 60,
   cameraLabel: '', lensLabel: '', focalLength: 35, aspect: 16 / 9, cast: [{ id: 'alex', name: 'Alex' }], props: [], dialogue: [],
 }
-const saved: SavedPrevis = { version: 1, document: createPrevisDocument(scene), notes: ['Approximate blocking.'], savedAt: '2026-12-12T00:00:00.000Z' }
+const saved: SavedPrevis = { version: 1, document: splitPrevisShot(createPrevisDocument(scene), 30, 'shot-2'), notes: ['Approximate blocking.'], savedAt: '2026-12-12T00:00:00.000Z' }
 const prefix = previewObjectPrefix('owner', 'project', 'scene', 'episode')
 const videoKey = `${prefix}/exports/11111111-1111-4111-8111-111111111111.mp4`
 const client = () => new S3Client({ region: 'auto', endpoint: 'https://fixture.r2.cloudflarestorage.com', credentials: { accessKeyId: 'fixture-access', secretAccessKey: 'fixture-secret' } })
@@ -134,7 +136,36 @@ test('iframe cloud operations validate editable data, bounded uploads and acknow
   assert.ok(previsMessageSchema.safeParse(message).success)
   assert.equal(previsMessageSchema.safeParse({ ...message, operation: { ...message.operation, document: {} } }).success, false)
   assert.equal(previsMessageSchema.safeParse({ ...message, operation: { action: 'upload', expectedETag: 'etag', size: 251 * 1024 * 1024, duration: 60 } }).success, false)
+  assert.ok(previsMessageSchema.safeParse({
+    ...message,
+    operation: {
+      action: 'ai-edit', document: saved.document, prompt: 'Build a bar.', history: [], playheadTime: 0,
+      referenceImage: 'data:image/jpeg;base64,Zm9v',
+    },
+  }).success)
   assert.equal(previsMessageSchema.safeParse({ ...message, requestId: 'not-a-uuid' }).success, false)
+  assert.ok(previsMessageSchema.safeParse({ ...message, operation: { action: 'list-shapes' } }).success)
+  assert.ok(previsMessageSchema.safeParse({
+    ...message,
+    operation: {
+      action: 'save-shape',
+      shape: { name: 'Saved shuttle', category: 'starship', parts: builtInPrevisShapes[0].parts },
+    },
+  }).success)
+  assert.ok(previsMessageSchema.safeParse({
+    ...message, operation: { action: 'delete-shape', id: '33333333-3333-4333-8333-333333333333' },
+  }).success)
+  const shape = { name: '', category: 'prop', parts: builtInPrevisShapes[0].parts }
+  assert.ok(previsMessageSchema.safeParse({
+    ...message, operation: { action: 'ai-shape-edit', draft: shape, prompt: 'Build a coconut tree.', history: [] },
+  }).success)
+  assert.equal(previsMessageSchema.safeParse({
+    ...message, operation: { action: 'ai-shape-edit', draft: shape, prompt: 'Build a tree.', history: Array(13).fill({ role: 'user', content: 'More leaves.' }) },
+  }).success, false)
+  assert.ok(previsMessageSchema.safeParse({
+    type: 'previs:response', version: 1, sessionId: message.sessionId, requestId: message.requestId,
+    result: { kind: 'ai-shape-edit', shape: { ...shape, name: 'Tree' }, reply: 'Built a tree.' },
+  }).success)
 })
 
 test('MP4 recording keeps landscape, portrait and square frames bounded and never substitutes WebM', () => {
@@ -164,6 +195,7 @@ test('preview APIs reject regular formats before AI or storage access while admi
   const { getDatabase } = await import('../api/_lib/db')
   const { scripts, scenes } = await import('../api/_lib/schema')
   const { default: generate } = await import('../api/ai-scene-previs')
+  const { default: edit } = await import('../api/ai-previs-edit')
   const { default: previews } = await import('../api/scene-previews')
   const now = new Date()
   t.mock.method(auth.api, 'getSession', async () => ({
@@ -192,21 +224,27 @@ test('preview APIs reject regular formats before AI or storage access while admi
     return query
   })
   const scope = { scriptId, sceneId }
+  const aiEditOperation = { action: 'ai-edit', document: saved.document, prompt: 'Add a bar counter.', history: [], playheadTime: 0 }
   const invoke = async (handler: typeof generate, method: string, body?: unknown) => {
     let status = 200
     let result: unknown
-    const req = { method, body, query: scope, headers: {} } as VercelRequest
-    const res = {
+    const req = Object.assign(new EventEmitter(), { method, body, query: scope, headers: {} }) as VercelRequest
+    const res = Object.assign(new EventEmitter(), {
       status(value: number) { status = value; return this },
       json(value: unknown) { result = value; return this },
       setHeader() { return this },
-    } as VercelResponse
+    }) as VercelResponse
     tables.length = 0
     await handler(req, res)
     return { status, result, tables: [...tables] }
   }
   const requests = [
     () => invoke(generate, 'POST', { ...scope, scene: { ...scene, id: sceneId } }),
+    () => invoke(edit, 'POST', { ...scope, scene: { ...scene, id: sceneId }, operation: aiEditOperation }),
+    () => invoke(edit, 'POST', {
+      ...scope, scene: { ...scene, id: sceneId },
+      operation: { action: 'ai-shape-edit', draft: builtInPrevisShapes[0], prompt: 'Build a coconut tree.', history: [] },
+    }),
     () => invoke(previews, 'GET'),
     () => invoke(previews, 'POST', { ...scope, operation: { action: 'save', document: saved.document, notes: [], expectedETag: null } }),
   ]

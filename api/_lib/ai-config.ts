@@ -89,19 +89,27 @@ export async function getAiConfigs(userId: string): Promise<AiConfig[]> {
 
 export const notConfiguredMessage = 'AI is not set up. Add your provider and API key in Settings.'
 
+type ChatMessage = {
+  role: string
+  content: string | ({ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } })[]
+}
+
 type CompletionOptions = {
   purpose: 'parse' | 'chat'
-  messages: { role: string; content: string }[]
+  messages: ChatMessage[]
   temperature: number
   maxTokens: number
   json?: boolean
+  imageInput?: boolean
   timeoutMs: number
+  signal?: AbortSignal
 }
 
 // Tries the user's connections in priority order, moving on when one fails (bad key, no credit, unreachable).
 export async function chatCompletion(configs: AiConfig[], options: CompletionOptions) {
   let lastError: AiError | null = null
   for (const config of configs) {
+    options.signal?.throwIfAborted()
     try {
       return await completeWith(config, options)
     } catch (error) {
@@ -131,18 +139,24 @@ async function completeWith(config: AiConfig, options: CompletionOptions) {
       ...(json ? { response_format: { type: 'json_object' } } : {}),
       messages: options.messages,
     }),
-    signal: AbortSignal.timeout(options.timeoutMs),
+    signal: options.signal
+      ? AbortSignal.any([options.signal, AbortSignal.timeout(options.timeoutMs)])
+      : AbortSignal.timeout(options.timeoutMs),
     redirect: 'error',
   })
 
   let response: Response
   try {
     response = await send(Boolean(options.json))
-    if (response.status === 400 && options.json) response = await send(false)
+    if (response.status === 400 && options.json && !options.imageInput) response = await send(false)
   } catch {
+    options.signal?.throwIfAborted()
     throw new AiError('Could not reach the AI provider. Check the URL in Settings.')
   }
   if (response.status === 401 || response.status === 403) throw new AiError('The AI provider rejected the API key.')
+  if (options.imageInput && [400, 415, 422].includes(response.status)) {
+    throw new AiError('The configured AI model may not support image input. Choose a vision-capable model in Settings and try again.', 422)
+  }
   if (response.status === 404) throw new AiError('The AI provider did not recognise the model or URL. Check Settings.')
   if (response.status === 402 || response.status === 429) {
     const detail = (await response.text().catch(() => '')).toLowerCase()

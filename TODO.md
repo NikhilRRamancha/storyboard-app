@@ -12,8 +12,9 @@
 ## 2. Visualize and plan a scene
 
 - [ ] Add a scene workspace where writers can see the scene, its dialogue, visual plan, and generated clips together.
-- [ ] Show the scene on a timeline, with an editable target runtime of about four minutes.
+- [x] Show the scene on a timeline, with an editable target runtime of about four minutes.
 - [x] Let writers describe what happens visually in a scene, including setting, action, and transitions.
+- [x] Place scene cast and basic prop stand-ins in Previs, with character traversal defined by waypoints that face the direction of travel, including AI-directed climbs on placed custom staircases with synchronized low rear-follow shots.
 - [ ] Let writers attach props to a scene and describe how characters handle them.
 - [ ] Place action and prop interactions at specific points on the scene timeline.
 
@@ -26,8 +27,11 @@
 
 ## 4. Design and review shots
 
+- [x] Add multiple named cameras per scene, select the active camera for preview/export, and apply built-in camera movement presets.
+  - [x] Assign cameras and framing notes to a continuous Previs shot track, edit cut times, and follow the shots during playback/export; limit camera presets to an editable time interval.
+- [x] Let writers directly drag scene objects, shape-builder parts, camera positions, and camera aim points in the 3D workspace, with a directional camera path guide and magnetic aim nodes on characters and props. Keep Select/Drag rotation, movement, and keyboard controls consistent between Previs and the shape builder.
 - [ ] Let writers describe camera framing, movement, and transitions for each clip.
-- [ ] Provide a visual shot preview or storyboard so writers can review camera plans.
+- [x] Provide a visual shot preview or storyboard so writers can review camera plans.
 - [ ] Let writers revise and approve each clip's visual plan before generating assets.
 
 ## 5. Generate scene assets
@@ -77,6 +81,7 @@
 ## 10. Generate shot lists and production plans
 
 - [ ] Generate a first-pass shot list from approved scene action, dialogue, shot descriptions, and character/prop/wardrobe assignments.
+  - The selected-scene crew-skill directing workflow, review/approval UI and deterministic proxy-Previs compiler are implemented. Database migration and live workflow/visual validation remain pending; this does not complete the broader production shot-list requirement.
 - [ ] Automatically suggest shot size, lens, angle, movement, camera position, subject, and transitions for each shot.
 - [ ] Let writers pin essential shots and mark optional coverage, inserts, close-ups, wide shots, and establishing shots.
 - [ ] Reconcile dialogue and action timing with the shot list so that cuts, pauses, and interruptions remain editable.

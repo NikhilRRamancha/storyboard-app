@@ -1,5 +1,5 @@
 import { previsSceneSchema, type PrevisScene } from '../../shared/previs'
-import { getSceneCharacters } from './sceneCharacters'
+import { getSceneCharacters, characterMatchesCue } from './sceneCharacters'
 import type { CharacterRecord, SceneView, ScriptRecord } from '../types/script'
 
 export function resolvePrevisUrl(configuredUrl: string | undefined, hostOrigin: string, development: boolean) {
@@ -17,9 +17,13 @@ export function toPrevisScene(scene: SceneView, script: ScriptRecord, characters
   const duration = Math.max(1, Math.min(7200, scene.durationSeconds || 240))
   const focalLength = Number(script.lens.match(/(\d+(?:\.\d+)?)\s*mm/i)?.[1] ?? 35)
   const ratio = script.pictureFormat.match(/\((\d+(?:\.\d+)?):(\d+(?:\.\d+)?)\)/)
-  const cast = getSceneCharacters(scene, characters).map(({ id, name }) => ({ id, name }))
+  const sceneCharacters = getSceneCharacters(scene, characters)
+  const cast: PrevisScene['cast'] = sceneCharacters.map(({ id, name, description, gender, age, height, build, mannerisms }) => ({
+    id, name, description, appearance: [gender, age, height, build, mannerisms].filter(Boolean).join(', '),
+  }))
   for (const cue of scene.dialogueCues) {
-    if (!cast.some((character) => character.id === cue.characterId || character.name === cue.speaker)) {
+    if (!sceneCharacters.some((character) => characterMatchesCue(character, cue))
+      && !cast.some((character) => character.id === cue.characterId || character.name === cue.speaker)) {
       cast.push({ id: cue.characterId ?? `speaker-${cue.speaker}`, name: cue.speaker })
     }
   }
@@ -31,6 +35,7 @@ export function toPrevisScene(scene: SceneView, script: ScriptRecord, characters
     id: scene.id, title: scene.title, location: scene.location, action: scene.action,
     shot: scene.shot, emotion: scene.emotion,
     locationDescription: scene.locationDescription,
+    visualBlueprint: scene.visualBlueprint,
     setting: scene.setting, timeOfDay: scene.timeOfDay,
     transitionIn: scene.transitionIn, transitionOut: scene.transitionOut,
     elements: scene.elements, actions: scene.actions,
@@ -40,8 +45,11 @@ export function toPrevisScene(scene: SceneView, script: ScriptRecord, characters
     dialogue: cues.map((cue) => {
       const time = hasTiming ? Math.max(0, Math.min(duration, cue.seconds - scene.startSeconds)) : duration * elapsedWeight / totalWeight
       elapsedWeight += cue.line.length + 20
+      const matches = sceneCharacters.filter((character) => characterMatchesCue(character, cue))
+      if (matches.length > 1) throw new Error(`More than one character matches "${cue.speaker}". Link the dialogue to a character before generating a preview.`)
+      const characterId = matches[0]?.id ?? cast.find((character) => character.id === cue.characterId || character.name === cue.speaker)?.id
       return {
-        id: cue.id, speaker: cue.speaker, line: cue.line, delivery: cue.delivery, extension: cue.extension,
+        id: cue.id, speaker: cue.speaker, characterId, line: cue.line, delivery: cue.delivery, extension: cue.extension,
         overlapGroupId: cue.overlapGroupId, overlapStart: cue.overlapStart, time,
       }
     }),

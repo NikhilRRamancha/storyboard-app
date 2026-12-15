@@ -5,9 +5,10 @@ import { authClient } from '../lib/auth-client'
 import { resolvePrevisUrl, toPrevisScene } from '../lib/previs'
 import type { CharacterRecord, SceneView, ScriptRecord } from '../types/script'
 import { Icon } from './StoryboardPrimitives'
+import { directionAction, directionEndpoint } from '../lib/scene-direction-api'
 
 export function ScenePreviewDialog({
-  scene, script, characters, episodeId, generation, saved, cloudError, savedMode, generationError, onRetryGeneration, onClose,
+  scene, script, characters, episodeId, generation, saved, cloudError, savedMode, generating, generationError, onRetryGeneration, onClose,
 }: {
   scene: SceneView
   script: ScriptRecord
@@ -17,6 +18,7 @@ export function ScenePreviewDialog({
   saved?: SavedPrevisResponse
   cloudError: string
   savedMode: boolean
+  generating: boolean
   generationError: string
   onRetryGeneration: () => void
   onClose: () => void
@@ -26,14 +28,18 @@ export function ScenePreviewDialog({
   const frameRef = useRef<HTMLIFrameElement>(null)
   const readyFrameRef = useRef<Window | null>(null)
   const editorStateRef = useRef({ dirty: false, busy: false })
-  const requestsRef = useRef(new Map<string, AbortController>())
+  const requestsRef = useRef(new Map<string, { controller: AbortController; ai: boolean }>())
   const close = useCallback(() => {
     const { dirty, busy } = editorStateRef.current
-    if ((dirty || busy) && !window.confirm(busy
-      ? 'A save or export is running. Close and stop waiting? An in-progress cloud request may still finish.'
-      : 'Discard the unsaved 3D preview changes?')) return
+    const aiRunning = generating || [...requestsRef.current.values()].some((request) => request.ai)
+    const warnings = [
+      ...(aiRunning ? ['AI generation is running. Close and request cancellation? The provider may still finish or charge for work already started.'] : []),
+      ...(busy && !aiRunning ? ['A save or export may still finish after closing.'] : []),
+      ...(dirty ? ['Unsaved 3D preview or shape changes will be discarded.'] : []),
+    ]
+    if (warnings.length && !window.confirm(warnings.join('\n\n'))) return
     onClose()
-  }, [onClose])
+  }, [generating, onClose])
   const [attempt, setAttempt] = useState(() => ({ key: 0, sessionId: crypto.randomUUID() }))
   const [connectionState, setConnectionState] = useState({ sessionId: '', status: '', error: '' })
   const connection = useMemo(() => {
@@ -69,8 +75,17 @@ export function ScenePreviewDialog({
   }, [])
   useEffect(() => {
     const requests = requestsRef.current
-    return () => { requests.forEach((controller) => controller.abort()); requests.clear() }
+    return () => { requests.forEach(({ controller }) => controller.abort()); requests.clear() }
   }, [attempt.sessionId])
+  useEffect(() => {
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (!generating && ![...requestsRef.current.values()].some((request) => request.ai)) return
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', beforeUnload)
+    return () => window.removeEventListener('beforeunload', beforeUnload)
+  }, [generating])
 
   useEffect(() => {
     const { url, message: loadMessage } = connection
@@ -96,18 +111,50 @@ export function ScenePreviewDialog({
           setConnectionState({ sessionId: loadMessage.sessionId, status: '', error: message.message })
         } else if (message.type === 'previs:state') editorStateRef.current = { dirty: message.dirty, busy: message.busy }
         else if (message.type === 'previs:close') close()
-        else if (message.type === 'previs:request') {
+        else if (message.type === 'previs:cancel-request') {
+          requests.get(message.requestId)?.controller.abort()
+        } else if (message.type === 'previs:request') {
           if (requests.has(message.requestId)) return
           const controller = new AbortController()
-          requests.set(message.requestId, controller)
+          const ai = message.operation.action === 'ai-edit' || message.operation.action === 'ai-shape-edit' || message.operation.action === 'propose-direction'
+          requests.set(message.requestId, { controller, ai })
           const respond = (response: PrevisMessage) => {
             if (!controller.signal.aborted) frameRef.current?.contentWindow?.postMessage(response, url.origin)
           }
           const common = { version: 1 as const, sessionId: loadMessage.sessionId, requestId: message.requestId }
           try {
-            const raw = await apiRequest<unknown>('/api/scene-previews', {
-              method: 'POST', signal: controller.signal,
-              body: JSON.stringify({ scriptId: script.id, sceneId: scene.id, episodeId: episodeId || undefined, operation: message.operation }),
+            const operation = message.operation
+            if (operation.action === 'propose-direction') {
+              const proposal = await directionAction(directionEndpoint(script.id, scene.id, episodeId || undefined), {
+                action: 'revise', jobId: operation.jobId, version: operation.version, beatId: operation.beatId, prompt: operation.prompt,
+              }, controller.signal)
+              if (proposal.kind !== 'job') throw new Error('The directing service returned an invalid draft.')
+              respond({ ...common, type: 'previs:response', result: { kind: 'direction-proposed', jobId: proposal.job.id } })
+              return
+            }
+            const aiEdit = ai
+            let path = aiEdit ? '/api/ai-previs-edit' : '/api/scene-previews'
+            let method = 'POST'
+            let body: string | undefined
+            if (operation.action === 'list-shapes') {
+              path = '/api/previs-shapes'
+              method = 'GET'
+            } else if (operation.action === 'save-shape') {
+              path = '/api/previs-shapes'
+              method = operation.shape.id ? 'PUT' : 'POST'
+              body = JSON.stringify(operation.shape)
+            } else if (operation.action === 'delete-shape') {
+              path = `/api/previs-shapes?id=${encodeURIComponent(operation.id)}`
+              method = 'DELETE'
+            } else {
+              body = JSON.stringify({
+                scriptId: script.id, sceneId: scene.id, episodeId: episodeId || undefined,
+                ...(aiEdit ? { scene: loadMessage.scene } : {}),
+                operation,
+              })
+            }
+            const raw = await apiRequest<unknown>(path, {
+              method, signal: controller.signal, ...(body ? { body } : {}),
             })
             respond({ ...common, type: 'previs:response', result: previsOperationResultSchema.parse(raw) })
           } catch (requestError) {
@@ -153,7 +200,7 @@ export function ScenePreviewDialog({
       className="scene-preview-frame"
       src={connection.url.href}
       title={`3D editor for ${scene?.title}`}
-      sandbox="allow-scripts allow-same-origin allow-modals allow-downloads"
+      sandbox="allow-scripts allow-same-origin allow-modals allow-downloads allow-forms"
       referrerPolicy="no-referrer"
     />}
   </dialog>

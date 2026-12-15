@@ -246,6 +246,20 @@
       "when": 1796915512362,
       "tag": "0034_crew_skills",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797209190424,
+      "tag": "0035_boring_marten_broadcloak",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797237627238,
+      "tag": "0036_scene_direction",
+      "breakpoints": true
     }
   ]
 }
