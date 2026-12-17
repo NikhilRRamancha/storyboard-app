@@ -16,6 +16,11 @@ export const projectFormatOptions = projectTypes.flatMap((projectType) => [false
   runtimeLabel: projectFormats[projectType].runtimeLabel,
 })))
 
+export function projectFormatLabel(projectType: ProjectType, aiVideo: boolean) {
+  if (!aiVideo) return projectFormats[projectType].label
+  return `${projectType === 'drama' ? 'Drama' : projectFormats[projectType].label} (AI)`
+}
+
 export function projectFormatValue(format: { projectType: ProjectType; aiVideo: boolean }) {
   return `${format.projectType}${format.aiVideo ? '-ai' : ''}`
 }

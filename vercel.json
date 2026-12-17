@@ -3,6 +3,9 @@
   "buildCommand": "npm run build:vercel",
   "outputDirectory": "dist",
   "installCommand": "npm ci",
+  "functions": {
+    "api/scene-direction.ts": { "maxDuration": 120 }
+  },
   "rewrites": [
     { "source": "/profile", "destination": "/index.html" },
     { "source": "/settings/:path*", "destination": "/index.html" },

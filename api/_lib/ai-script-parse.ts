@@ -51,7 +51,7 @@ const systemPrompt = `You convert ONE scene of a screenplay into JSON for a stor
 }
 Rules: keep the author's wording; do not invent dialogue or action. Use consistent character names in Title Case for characters and speakers. Read all action, including action between and after dialogue, to identify characters who actually appear, even if they do not speak. Include clearly identified individuals visible in footage, but do not add people merely mentioned, unnamed crowds, or objects. Do not invent identities or resolve uncertain aliases. Action that happens between or after dialogue goes in "notes", not "action". Sub-locations like "HALLWAY" are "subheader" elements, camera directions like "FILBERT'S POV" are "shot" elements, "INTERCUT WITH ..." are "intercut" elements.`
 
-function extractJson(content: string) {
+export function extractJson(content: string) {
   const start = content.indexOf('{')
   const end = content.lastIndexOf('}')
   if (start < 0 || end <= start) throw new Error('The model did not return JSON.')

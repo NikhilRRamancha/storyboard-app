@@ -150,7 +150,7 @@ test('project creation validates formats and retains the movie default', () => {
   assert.equal(createScriptSchema.safeParse({ title: 'Project', projectType: 'unknown' }).success, false)
 })
 
-test('AI project choices preserve their base format and validate the production mode', () => {
+test('project choices preserve their base format and validate the production mode', () => {
   assert.deepEqual(projectFormatOptions.map(({ label }) => label), ['Movie', 'Movie (AI)', 'Reel', 'Reel (AI)', 'Drama', 'Drama (AI)'])
   for (const option of projectFormatOptions) {
     const parsed = createScriptSchema.parse({ title: 'Project', projectType: option.projectType, aiVideo: option.aiVideo })
@@ -161,7 +161,7 @@ test('AI project choices preserve their base format and validate the production 
   assert.equal(createScriptSchema.safeParse({ title: 'Project', aiVideo: 'true' }).success, false)
 })
 
-test('assistant format values resolve to the requested base format and AI mode', () => {
+test('format values resolve to the requested base format and AI mode', () => {
   for (const [value, projectType, aiVideo] of [
     ['movie', 'movie', false], ['movie-ai', 'movie', true],
     ['reel', 'reel', false], ['reel-ai', 'reel', true],

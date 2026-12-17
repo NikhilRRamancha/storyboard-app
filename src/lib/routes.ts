@@ -16,6 +16,7 @@ export const workspaceRoutes = [
   { path: '/settings/users', caseSensitive: true, id: 'settings-users', permission: null },
   { path: '/settings/roles', caseSensitive: true, id: 'settings-roles', permission: null },
   { path: '/settings/ai', caseSensitive: true, id: 'settings-ai', permission: null },
+  { path: '/settings/agents', caseSensitive: true, id: 'settings-agents', permission: null },
   { path: '/:projectId/wardrobe', caseSensitive: true, id: 'project-wardrobe', permission: 'viewWardrobe' },
   { path: '/:projectId/settings', caseSensitive: true, id: 'project-settings', permission: 'canManageProject' },
   { path: '/:projectId/characters/*', caseSensitive: true, id: 'project-characters', permission: 'viewCharacters' },

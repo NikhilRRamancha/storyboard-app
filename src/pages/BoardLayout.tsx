@@ -3,6 +3,7 @@ import { formatTime } from '../data/timeline'
 import { Icon } from '../components/StoryboardPrimitives'
 import { BoardNavigation } from '../components/BoardNavigation'
 import { useWorkspacePage } from './workspace-context'
+import { projectFormatLabel } from '../../shared/project-formats'
 
 export function BoardLayout({ children }: { children: ReactNode }) {
   const { view, isDramaEpisodeView, currentEpisode, script, actRecords, openCharacterBoard, addAct, openCreateScene, updateScript, activeAct, scenes, setActiveAct, setStoryboardView, wardrobeItemCount, openWardrobePage, characterCount, openCharacterPage, canEditScript, canEditCharacters } = useWorkspacePage()
@@ -19,7 +20,9 @@ export function BoardLayout({ children }: { children: ReactNode }) {
               ? 'Wardrobe'
               : isDramaEpisodeView
               ? currentEpisode?.title ?? 'Episode'
-              : script?.projectType === 'reel' ? 'Reel' : 'Movie'}{script?.aiVideo && view !== 'characters' && view !== 'wardrobe' ? ' (AI)' : ''} <span>Board</span></h1>
+              : script
+                ? projectFormatLabel(script.projectType as 'movie' | 'reel' | 'drama', Boolean(script.aiVideo))
+                : 'Project'} <span>Board</span></h1>
           <p className="page-subtitle">
             {view === 'call-sheet'
               ? 'Plan the shoot and individual call times.'

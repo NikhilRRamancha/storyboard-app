@@ -6,6 +6,9 @@
   "scripts": {
     "dev": "vite",
     "dev:vercel": "node scripts/dev-vercel.mjs",
+    "dev:ai-agents": "python -m uvicorn main:app --app-dir ai-agents --host 127.0.0.1 --port 8001 --reload",
+    "dev:previs": "npm --prefix microfrontends/scene-preview run dev",
+    "build:previs": "npm --prefix microfrontends/scene-preview run build",
     "build": "tsc -b && tsc --noEmit -p tsconfig.api.json && vite build",
     "build:vercel": "node scripts/build-vercel.mjs",
     "lint": "oxlint",

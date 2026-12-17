@@ -3,6 +3,11 @@ import type { AssistantScreen } from '../../shared/assistant-context.js'
 import type { VisualBlueprint } from '../../shared/visual-blueprint.js'
 import type { PermissionOverrides, ProductionPermissions, ProductionRole } from '../../shared/production-permissions.js'
 import type { CallSheetData } from '../../shared/call-sheet.js'
+import type { AiAgentPreferences } from '../../shared/ai-agents.js'
+import type { PrevisShapeCategory, PrevisShapePart } from '../../shared/previs-shapes.js'
+import type { DirectionPlan } from '../../shared/scene-direction.js'
+import type { DirectionCrew, DirectionJob } from '../../shared/direction-workflow.js'
+import type { PrevisScene } from '../../shared/previs.js'
 import {
   boolean,
   foreignKey,
@@ -10,6 +15,7 @@ import {
   index,
   jsonb,
   pgTable,
+  pgSchema,
   primaryKey,
   text,
   timestamp,
@@ -429,6 +435,89 @@ export const userAiSettings = pgTable('user_ai_settings', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [index('user_ai_settings_user_idx').on(table.userId)])
 
+export const previsShapes = pgTable('previs_shapes', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  name: varchar('name', { length: 120 }).notNull(),
+  category: varchar('category', { length: 20 }).$type<PrevisShapeCategory>().notNull(),
+  parts: jsonb('parts').$type<PrevisShapePart[]>().notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [index('previs_shapes_user_updated_idx').on(table.userId, table.updatedAt)])
+
+export const sceneDirectionJobs = pgTable('scene_direction_jobs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  sceneId: uuid('scene_id').notNull().references(() => scenes.id, { onDelete: 'cascade' }),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  sourceFingerprint: varchar('source_fingerprint', { length: 64 }).notNull(),
+  source: jsonb('source').$type<PrevisScene>().notNull(),
+  crew: jsonb('crew').$type<DirectionCrew[]>().notNull(),
+  plan: jsonb('plan').$type<DirectionPlan>(),
+  work: jsonb('work').$type<Partial<DirectionPlan>>().notNull().default({}),
+  status: varchar('status', { length: 20 }).$type<DirectionJob['status']>().notNull().default('pending'),
+  stage: integer('stage').notNull().default(0),
+  attempts: integer('attempts').notNull().default(0),
+  version: integer('version').notNull().default(1),
+  error: text('error').notNull().default(''),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [index('scene_direction_jobs_scene_updated_idx').on(table.sceneId, table.updatedAt)])
+
+export const sceneDirectionStates = pgTable('scene_direction_states', {
+  sceneId: uuid('scene_id').primaryKey().references(() => scenes.id, { onDelete: 'cascade' }),
+  approvedId: uuid('approved_id').references(() => sceneDirectionJobs.id, { onDelete: 'set null' }),
+  revision: integer('revision').notNull().default(0),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+const storyboardAiSchema = pgSchema('storyboard_ai')
+
+export const aiAgents = storyboardAiSchema.table('agents', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ownerUserId: text('owner_user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  name: varchar('name', { length: 100 }).notNull(),
+  role: varchar('role', { length: 80 }).notNull(),
+  description: text('description').notNull().default(''),
+  instructions: text('instructions').notNull().default(''),
+  skills: jsonb('skills').$type<string[]>().notNull().default([]),
+  skillIds: jsonb('skill_ids').$type<string[]>().notNull().default([]),
+  preferences: jsonb('preferences').$type<AiAgentPreferences>().notNull().default({
+    cameraPosition: '',
+    lens: '',
+    framing: '',
+    cameraMovement: '',
+    lighting: '',
+    composition: '',
+  }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('storyboard_ai_agents_owner_updated_idx').on(table.ownerUserId, table.updatedAt),
+])
+
+export const projectAiAgentAssignments = storyboardAiSchema.table('project_agent_assignments', {
+  scriptId: uuid('script_id').notNull().references(() => scripts.id, { onDelete: 'cascade' }),
+  agentId: uuid('agent_id').notNull().references(() => aiAgents.id, { onDelete: 'cascade' }),
+  assignedByUserId: text('assigned_by_user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  primaryKey({ columns: [table.scriptId, table.agentId] }),
+  index('storyboard_ai_project_agents_agent_idx').on(table.agentId),
+])
+
+export const aiSkills = storyboardAiSchema.table('skills', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ownerUserId: text('owner_user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  name: varchar('name', { length: 100 }).notNull(),
+  role: varchar('role', { length: 80 }).notNull(),
+  description: text('description').notNull().default(''),
+  instructions: text('instructions').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index('storyboard_ai_skills_owner_role_idx').on(table.ownerUserId, table.role),
+])
+
 export const scriptImportJobs = pgTable('script_import_jobs', {
   id: uuid('id').primaryKey().defaultRandom(),
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
@@ -436,6 +525,7 @@ export const scriptImportJobs = pgTable('script_import_jobs', {
   targetScriptId: uuid('target_script_id').references(() => scripts.id, { onDelete: 'cascade' }),
   projectTitle: varchar('project_title', { length: 200 }).notNull(),
   projectType: varchar('project_type', { length: 20 }).notNull(),
+  aiVideo: boolean('ai_video').notNull().default(false),
   episodeSubtitle: varchar('episode_subtitle', { length: 200 }).notNull().default(''),
   sourceText: text('source_text').notNull(),
   parsedScenes: jsonb('parsed_scenes').$type<unknown[]>().notNull().default([]),
@@ -616,6 +706,7 @@ export const usersRelations = relations(users, ({ many }) => ({
   stylePresets: many(writingStylePresets),
   usageEvents: many(aiUsageEvents),
   feedback: many(userFeedback),
+  aiAgents: many(aiAgents),
 }))
 
 export const sessionsRelations = relations(sessions, ({ one }) => ({
@@ -631,6 +722,18 @@ export const scriptsRelations = relations(scripts, ({ one, many }) => ({
   acts: many(acts),
   episodes: many(episodes),
   characters: many(characters),
+  aiAgentAssignments: many(projectAiAgentAssignments),
+}))
+
+export const aiAgentsRelations = relations(aiAgents, ({ one, many }) => ({
+  owner: one(users, { fields: [aiAgents.ownerUserId], references: [users.id] }),
+  assignments: many(projectAiAgentAssignments),
+}))
+
+export const projectAiAgentAssignmentsRelations = relations(projectAiAgentAssignments, ({ one }) => ({
+  script: one(scripts, { fields: [projectAiAgentAssignments.scriptId], references: [scripts.id] }),
+  agent: one(aiAgents, { fields: [projectAiAgentAssignments.agentId], references: [aiAgents.id] }),
+  assignedBy: one(users, { fields: [projectAiAgentAssignments.assignedByUserId], references: [users.id] }),
 }))
 
 export const episodesRelations = relations(episodes, ({ one, many }) => ({
@@ -705,4 +808,12 @@ export const schema = {
   aiUsageEvents,
   featureAdoption,
   userFeedback,
+  previsShapes,
+  sceneDirectionJobs,
+  sceneDirectionStates,
+  aiAgents,
+  aiSkills,
+  projectAiAgentAssignments,
+  aiAgentsRelations,
+  projectAiAgentAssignmentsRelations,
 }
