@@ -2,7 +2,7 @@ import type { Vector3 } from '../../../shared/previs'
 import type { PrevisShapePart } from '../../../shared/previs-shapes'
 
 export function keyboardTransform<T extends { position: Vector3; rotation: number }>(
-  frame: T, tool: 'select' | 'drag', key: string,
+  frame: T, tool: 'select' | 'drag', key: string, lockedAxis?: 'x' | 'y' | 'z',
 ): T | null {
   if (tool === 'select') {
     const direction = key === 'ArrowRight' || key === 'ArrowUp' ? 1
@@ -22,6 +22,7 @@ export function keyboardTransform<T extends { position: Vector3; rotation: numbe
   if (!delta) return null
   const position: Vector3 = [...frame.position]
   for (let axis = 0; axis < 3; axis += 1) {
+    if ((lockedAxis === 'x' && axis === 0) || (lockedAxis === 'y' && axis === 1) || (lockedAxis === 'z' && axis === 2)) continue
     if (!delta[axis]) continue
     position[axis] = Math.max(-100, Math.min(100, Math.round((position[axis] + delta[axis]) * 1000) / 1000))
   }

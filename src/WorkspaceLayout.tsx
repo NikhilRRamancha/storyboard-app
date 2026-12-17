@@ -27,7 +27,7 @@ import type { ImportJob } from '../shared/import-jobs'
 import { getAssistantScreen } from '../shared/assistant-context'
 import { cameraOptions } from '../shared/shooting-options'
 import { dialogueCharacterIds } from '../shared/dialogue-characters'
-import { projectFormatOptions, projectFormatValue } from '../shared/project-formats'
+import { projectFormatFromValue, projectFormatOptions, projectFormatValue } from '../shared/project-formats'
 import { emptyVisualBlueprint, visualBlueprintFields } from '../shared/visual-blueprint'
 import { resolveAssistantCharacters } from './lib/assistant-characters'
 import { useWorkspaceSelection } from './lib/workspace-selection'
@@ -193,6 +193,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
   const [isImporting, setIsImporting] = useState(false)
   const [importTitle, setImportTitle] = useState('')
   const [importType, setImportType] = useState<ProjectType>('movie')
+  const [importAiVideo, setImportAiVideo] = useState(false)
   const [importSubtitle, setImportSubtitle] = useState('')
   const [importError, setImportError] = useState('')
   const [aiScenes, setAiScenes] = useState<ParsedScene[] | null>(null)
@@ -445,6 +446,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
     setAiParseFailed(false)
     setImportTitle('')
     setImportType('movie')
+    setImportAiVideo(false)
     setImportSubtitle('')
     setShowImport(true)
   }
@@ -522,6 +524,7 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
           ...(isDramaBoard && script ? { targetScriptId: script.id } : {}),
           projectTitle: isDramaBoard && script ? script.title : importTitle.trim(),
           projectType: isDramaBoard ? 'drama' : importType,
+          aiVideo: isDramaBoard ? Boolean(script?.aiVideo) : importAiVideo,
           episodeSubtitle: needsEpisode ? importSubtitle.trim() : '',
           sourceText: importText,
           useAi,
@@ -2017,10 +2020,13 @@ export default function WorkspaceLayout({ user }: { user: { name: string; email:
               {!isDramaBoard && (
                 <label className="project-modal-name">
                   TYPE
-                  <select value={importType} disabled={isAiParsing || isImporting} onChange={(event) => setImportType(event.target.value as ProjectType)}>
-                    <option value="movie">Movie</option>
-                    <option value="reel">Reel</option>
-                    <option value="drama">Drama</option>
+                  <select value={projectFormatValue({ projectType: importType, aiVideo: importAiVideo })} disabled={isAiParsing || isImporting} onChange={(event) => {
+                    const format = projectFormatFromValue(event.target.value)
+                    if (format) { setImportType(format.projectType); setImportAiVideo(format.aiVideo) }
+                  }}>
+                    {projectFormatOptions.map((option) => (
+                      <option key={projectFormatValue(option)} value={projectFormatValue(option)}>{option.label}</option>
+                    ))}
                   </select>
                 </label>
               )}

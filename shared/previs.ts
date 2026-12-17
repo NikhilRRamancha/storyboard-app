@@ -16,6 +16,9 @@ export const cameraFrameSchema = z.object({
   position: vectorSchema,
   target: vectorSchema,
   focalLength: z.number().min(12).max(200),
+  focusDistance: z.number().min(0.21).max(500).optional(),
+  aperture: z.number().min(0.7).max(64).optional(),
+  roll: z.number().min(-100 * Math.PI).max(100 * Math.PI).optional(),
 }).refine((frame) => frame.position.some((value, index) => Math.abs(value - frame.target[index]) > 0.0001), 'Camera position and look-at target must differ.')
 const orderedFrames = (frames: { time: number }[]) => frames.every((frame, index) => index === 0 || frame.time > frames[index - 1].time)
 const cameraTrackSchema = z.object({
@@ -279,7 +282,7 @@ export type PrevisCameraMovement = typeof previsCameraMovements[number]['id']
 export function createPrevisDocument(scene: PrevisScene): PrevisDocument {
   const camera: CameraTrack = {
     id: 'camera-1', name: scene.cameraLabel || 'Camera 1',
-    keyframes: [{ time: 0, position: [0, 2.5, 8], target: [0, 1.2, 0], focalLength: scene.focalLength }],
+    keyframes: [{ time: 0, position: [0, 2.5, 8], target: [0, 1.2, 0], focalLength: scene.focalLength, focusDistance: 8, aperture: 2.8, roll: 0 }],
   }
   return {
     version: 3, duration: scene.duration, aspect: scene.aspect, cameras: [camera], activeCameraId: camera.id,
@@ -380,7 +383,7 @@ export function cameraMovementFrames(
     position = [frame.position[0] + offset, frame.position[1], frame.position[2]]
     target = [frame.target[0] + offset, frame.target[1], frame.target[2]]
   }
-  return [start, { time: duration, position, target, focalLength: frame.focalLength }]
+  return [start, { ...frame, time: duration, position, target }]
 }
 
 export function cameraMovementInterval(
@@ -434,10 +437,20 @@ export function sampleActor(frames: ActorFrame[], time: number): ActorFrame {
 
 export function sampleCamera(frames: CameraFrame[], time: number): CameraFrame {
   const [left, right, progress] = framePair(frames, time)
+  const leftOptics = cameraOptics(left)
+  const rightOptics = cameraOptics(right)
+  const rollDelta = Math.atan2(Math.sin((right.roll ?? 0) - (left.roll ?? 0)), Math.cos((right.roll ?? 0) - (left.roll ?? 0)))
   return {
     time, position: interpolateVector(left.position, right.position, progress),
     target: interpolateVector(left.target, right.target, progress),
     focalLength: left.focalLength + (right.focalLength - left.focalLength) * progress,
+    ...(left.focusDistance !== undefined || right.focusDistance !== undefined ? {
+      focusDistance: leftOptics.focusDistance + (rightOptics.focusDistance - leftOptics.focusDistance) * progress,
+    } : {}),
+    ...(left.aperture !== undefined || right.aperture !== undefined ? {
+      aperture: leftOptics.aperture + (rightOptics.aperture - leftOptics.aperture) * progress,
+    } : {}),
+    ...(left.roll !== undefined || right.roll !== undefined ? { roll: (left.roll ?? 0) + rollDelta * progress } : {}),
   }
 }
 
@@ -447,6 +460,71 @@ export function upsertFrame<T extends { time: number }>(frames: T[], frame: T): 
 
 export function previewFov(focalLength: number, aspect: number) {
   return 2 * Math.atan(36 / aspect / (2 * focalLength)) * 180 / Math.PI
+}
+
+export function cameraOptics(frame: CameraFrame) {
+  return {
+    focusDistance: frame.focusDistance ?? Math.max(0.21, Math.hypot(...frame.target.map((value, axis) => value - frame.position[axis]))),
+    aperture: frame.aperture ?? 2.8,
+  }
+}
+
+export function cameraRotation(frame: CameraFrame): Vector3 {
+  const [x, y, z] = frame.target.map((value, axis) => value - frame.position[axis])
+  const roll = frame.roll ?? 0
+  return [Math.atan2(y, Math.hypot(x, z)), Math.atan2(-x, -z), Math.atan2(Math.sin(roll), Math.cos(roll))]
+}
+
+export function rotatePrevisCamera(frame: CameraFrame, rotation: Vector3): CameraFrame {
+  const distance = Math.hypot(...frame.target.map((value, axis) => value - frame.position[axis]))
+  const [pitch, yaw, roll] = rotation
+  return {
+    ...frame, roll,
+    target: [
+      frame.position[0] - Math.sin(yaw) * Math.cos(pitch) * distance,
+      frame.position[1] + Math.sin(pitch) * distance,
+      frame.position[2] - Math.cos(yaw) * Math.cos(pitch) * distance,
+    ],
+  }
+}
+
+export function translatePrevisCamera(frame: CameraFrame, position: Vector3): CameraFrame {
+  return {
+    ...frame, position,
+    target: [
+      frame.target[0] + position[0] - frame.position[0],
+      frame.target[1] + position[1] - frame.position[1],
+      frame.target[2] + position[2] - frame.position[2],
+    ],
+  }
+}
+
+export function previewDepthOfField(frame: CameraFrame) {
+  const { focusDistance, aperture } = cameraOptics(frame)
+  const focal = frame.focalLength / 1000
+  const circleOfConfusion = 0.00003
+  const hyperfocal = focal * focal / (aperture * circleOfConfusion) + focal
+  const numerator = (hyperfocal - focal) * focusDistance
+  return {
+    near: numerator / (hyperfocal + focusDistance - 2 * focal),
+    far: focusDistance >= hyperfocal ? null : numerator / (hyperfocal - focusDistance),
+    hyperfocal,
+  }
+}
+
+export function previewBlurParameters(frame: CameraFrame) {
+  const { focusDistance, aperture } = cameraOptics(frame)
+  const focal = frame.focalLength / 1000
+  return {
+    focusDistance,
+    // Thin-lens blur radius normalized to the 36mm sensor width; the shader supplies |depth - focus| / depth.
+    blurScale: focal * focal / (aperture * (focusDistance - focal) * 2 * 0.036),
+  }
+}
+
+export function previewFrustum(frame: CameraFrame, aspect: number, distance = cameraOptics(frame).focusDistance) {
+  const height = 2 * distance * Math.tan(previewFov(frame.focalLength, aspect) * Math.PI / 360)
+  return { distance, width: height * aspect, height }
 }
 
 export function previsStorageKey(scope: string) {

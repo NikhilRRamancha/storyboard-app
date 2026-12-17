@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { markDirectionDivergence } from '../../../shared/previs-edit-scope'
 import {
-  cameraMovementInterval, createPrevisDocument, loadPrevisDraft, orientActorFrameAlongPath, previsCameraMovements, previsColors,
-  previsDocumentSchema, previsMessageSchema, previsStorageKey, programCameraAtTime, sampleActor, sampleCamera, savePrevisDraft, shotAtTime, upsertFrame,
+  cameraMovementInterval, cameraOptics, cameraRotation, createPrevisDocument, loadPrevisDraft, orientActorFrameAlongPath, previsCameraMovements, previsColors,
+  previsDocumentSchema, previsMessageSchema, previsStorageKey, previewDepthOfField, programCameraAtTime, rotatePrevisCamera, sampleActor, sampleCamera, savePrevisDraft, shotAtTime, translatePrevisCamera, upsertFrame,
   type ActorFrame, type CameraFrame, type CameraTrack, type PrevisActor, type PrevisCameraMovement, type PrevisDocument, type PrevisMessage, type PrevisScene, type SavedPrevisResponse, type Vector3,
 } from '../../../shared/previs'
 import {
   builtInPrevisShapes, type PrevisShapeDefinition, type PrevisShapeKind, type PrevisShapeWrite,
 } from '../../../shared/previs-shapes'
-import { World, type PrevisTool } from './World'
+import { World, lockedViewAxis, type PrevisLockedView, type PrevisTool } from './World'
 import { requestHost } from './host-request'
 import { recordCamera, recordingDimensions } from './record-camera'
 import { ShapeBuilder } from './ShapeBuilder'
@@ -116,13 +116,14 @@ function sendToHost(source: Source, type: 'previs:loaded' | 'previs:close' | 'pr
 }
 
 function VectorInputs({
-  label, value, onChange, min = -100, max = 100, unit = 'meters',
+  label, value, onChange, min = -100, max = 100, unit = 'meters', axes = ['X', 'Y', 'Z'],
 }: {
-  label: string; value: Vector3; onChange: (value: Vector3) => void; min?: number; max?: number; unit?: string
+  label: string; value: Vector3; onChange: (value: Vector3) => void; min?: number | Vector3; max?: number | Vector3; unit?: string
+  axes?: readonly [string, string, string]
 }) {
   return <fieldset className="vector-fields"><legend>{label}{unit ? ` (${unit})` : ''}</legend>
-    {(['X', 'Y', 'Z'] as const).map((axis, index) => <label key={axis}>{axis}<input
-      aria-label={`${label} ${axis}`} type="number" step="0.1" min={min} max={max} value={Number(value[index].toFixed(2))}
+    {axes.map((axis, index) => <label key={axis}>{axis}<input
+      aria-label={`${label} ${axis}`} type="number" step="0.1" min={typeof min === 'number' ? min : min[index]} max={typeof max === 'number' ? max : max[index]} value={Number(value[index].toFixed(2))}
       onChange={(event) => {
         if (event.target.value === '' || !event.target.validity.valid) return
         const next: Vector3 = [...value]
@@ -170,6 +171,7 @@ function Editor({ source, embedded }: { source: Source; embedded: boolean }) {
   const [exporting, setExporting] = useState(false)
   const [exportPhase, setExportPhase] = useState('')
   const [cameraView, setCameraView] = useState(false)
+  const [lockedView, setLockedView] = useState<PrevisLockedView | null>(null)
   const [previewTab, setPreviewTab] = useState<'camera' | 'shots'>('camera')
   const stageRef = useRef<HTMLDivElement>(null)
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 })
@@ -348,13 +350,17 @@ function Editor({ source, embedded }: { source: Source; embedded: boolean }) {
   const cameraFrame = sampleCamera(activeCamera.keyframes, time)
   const previewCamera = followShots || exporting ? programCameraAtTime(document, time) : activeCamera
   const previewFrame = sampleCamera(previewCamera.keyframes, time)
+  const optics = cameraOptics(cameraFrame)
+  const previewOptics = cameraOptics(previewFrame)
+  const depthOfField = previewDepthOfField(previewFrame)
+  const cameraAngles = cameraRotation(cameraFrame)
   const currentShot = shotAtTime(document, time)
   const movementEndTime = Math.min(movementEnd ?? document.duration, document.duration)
   const frames = actor?.keyframes ?? activeCamera.keyframes
   const currentFrame = frames.find((frame) => Math.abs(frame.time - frameTime) < 0.001)
   const activeDialogue = [...source.scene.dialogue].sort((left, right) => left.time - right.time).filter((cue) => cue.time <= time).at(-1)
   const select = (id: string) => {
-    const cameraId = id.startsWith('camera:') ? id.slice('camera:'.length) : id.startsWith('target:') ? id.slice('target:'.length) : ''
+    const cameraId = id.startsWith('camera:') ? id.slice('camera:'.length) : ''
     if (cameraId && cameraId !== document.activeCameraId) commit({ ...document, activeCameraId: cameraId })
     if (cameraId) setFollowShots(false)
     setSelectedId(id); setPlaying(false)
@@ -370,19 +376,13 @@ function Editor({ source, embedded }: { source: Source; embedded: boolean }) {
       }),
     })
   }
-  const moveCamera = (cameraId: string, frame: CameraFrame, target = false) => {
-    setSelectedId(`${target ? 'target' : 'camera'}:${cameraId}`)
+  const moveCamera = (cameraId: string, frame: CameraFrame) => {
+    setSelectedId(`camera:${cameraId}`)
     setFollowShots(false)
     commit({
       ...document, activeCameraId: cameraId, cameras: document.cameras.map((item) => item.id === cameraId
         ? { ...item, keyframes: upsertFrame(item.keyframes, { ...frame, time: frameTime }) } : item),
     })
-  }
-  const aimCameraAtActor = (actorId: string) => {
-    const targetActor = document.actors.find((item) => item.id === actorId && item.kind === 'cast')
-    if (!targetActor) return
-    const position = sampleActor(targetActor.keyframes, time).position
-    moveCamera(activeCamera.id, { ...cameraFrame, target: [position[0], Math.min(100, position[1] + 1.5 * targetActor.scale[1]), position[2]] }, true)
   }
   const loadReferenceImage = async (file?: File) => {
     if (!file) return
@@ -610,7 +610,7 @@ function Editor({ source, embedded }: { source: Source; embedded: boolean }) {
       }
     }, 10000)
   }
-  const worldProps = { document, time, selectedId, activeCameraId: activeCamera.id, previewCameraId: previewCamera.id, tool, onSelect: select, onMoveActor: moveActor, onMoveCamera: moveCamera }
+  const worldProps = { document, time, selectedId, activeCameraId: activeCamera.id, previewCameraId: previewCamera.id, tool, lockedView, onSelect: select, onMoveActor: moveActor, onMoveCamera: moveCamera }
   const cameraWidth = Math.min(stageSize.width, stageSize.height * document.aspect)
 
   if (shapeBuilderShape !== undefined) return <ShapeBuilder
@@ -644,21 +644,17 @@ function Editor({ source, embedded }: { source: Source; embedded: boolean }) {
       return
     }
     if (actor && actorFrame) {
-      const next = keyboardTransform(actorFrame, tool, event.key)
+      const next = keyboardTransform(actorFrame, tool, event.key, lockedViewAxis(lockedView))
       if (!next) return
       event.preventDefault()
       moveActor(actor.id, next, false)
-    } else if (tool === 'drag' && (selectedId === `camera:${activeCamera.id}` || selectedId === `target:${activeCamera.id}`)) {
-      const targetSelected = selectedId.startsWith('target:')
-      const next = keyboardTransform({ position: targetSelected ? cameraFrame.target : cameraFrame.position, rotation: 0 }, tool, event.key)
+    } else if (selectedId === `camera:${activeCamera.id}`) {
+      const next = keyboardTransform({ position: cameraFrame.position, rotation: cameraAngles[1] }, tool, event.key, lockedViewAxis(lockedView))
       if (!next) return
       event.preventDefault()
-      const updated = { ...cameraFrame, ...(targetSelected ? { target: next.position } : { position: next.position }) }
-      if (updated.position.every((value, axis) => Math.abs(value - updated.target[axis]) <= 0.0001)) {
-        setError('Camera position and look-at target must differ.')
-        return
-      }
-      moveCamera(activeCamera.id, updated, targetSelected)
+      moveCamera(activeCamera.id, tool === 'drag'
+        ? translatePrevisCamera(cameraFrame, next.position)
+        : rotatePrevisCamera(cameraFrame, [cameraAngles[0], next.rotation, cameraAngles[2]]))
     }
   }}>
     <header className="previs-toolbar">
@@ -694,6 +690,28 @@ function Editor({ source, embedded }: { source: Source; embedded: boolean }) {
           if (event.target instanceof HTMLCanvasElement) event.currentTarget.focus({ preventScroll: true })
         }} className={`stage-canvas${cameraView || exporting ? ' camera-stage' : ''}${cameraView || exporting ? '' : ` ${tool}-tool`}`}>
           {cameraView || exporting ? <div className="camera-stage-frame" style={{ width: cameraWidth, height: cameraWidth / document.aspect }}><World {...worldProps} editing={false} /></div> : <World {...worldProps} editing={!busy} />}
+          {!cameraView && !exporting && <div className="view-cube" role="group" aria-label="Locked camera cube">
+            <div className="view-cube-object">
+              {([
+                ['top', 'Top'], ['front', 'Front'], ['right', 'Right'],
+                ['back', 'Back'], ['left', 'Left'], ['bottom', 'Bottom'],
+              ] as const).map(([view, label]) => <button
+                type="button"
+                key={view}
+                className={`view-cube-face view-cube-${view}${lockedView === view ? ' active' : ''}`}
+                aria-label={`${label} view`}
+                aria-pressed={lockedView === view}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  setLockedView(view)
+                }}
+                onDoubleClick={(event) => {
+                  event.stopPropagation()
+                  if (lockedView === view) setLockedView(null)
+                }}
+              >{label}</button>)}
+            </div>
+          </div>}
           <div className="previs-tool-dock">
             <div className="previs-tool-categories" role="group" aria-label="Previs tool categories">
               {shapeCategories.map(({ id, label }) => <button
@@ -745,7 +763,7 @@ function Editor({ source, embedded }: { source: Source; embedded: boolean }) {
             </div>
           </div>
         </div>
-        <p className="viewport-hint">Select: arrow keys turn objects around the green Y axis by 10 degrees (right/up +, left/down -); props also have a green Y rotation ring. Drag: arrows move X/Y by 0.1 m; W moves +Z, S moves -Z. Select a camera aim point in Drag to show magnetic nodes on objects; drag near a node to snap to it. Delete removes the selected object. Click the scene to use shortcuts. Drag empty space to orbit.</p>
+        <p className="viewport-hint">Select: arrow keys turn objects around the green Y axis by 10 degrees; props have a Y rotation ring, and cameras have pitch/yaw/roll rings. Drag: arrows move X/Y by 0.1 m; W moves +Z, S moves -Z. Moving a camera preserves its rotation and focus distance. Delete removes the selected object. Click the scene to use shortcuts. Drag empty space to orbit.</p>
       </section>
       <aside className="previs-sidebar">
         <div className="previs-preview-tabs">
@@ -773,7 +791,7 @@ function Editor({ source, embedded }: { source: Source; embedded: boolean }) {
           {previewTab === 'camera' && <>
           <div className="panel-heading"><h2>Camera preview</h2><span>{Math.round(previewFrame.focalLength)}mm</span></div>
           <div className="shot-canvas" style={{ aspectRatio: document.aspect, width: `min(100%, ${300 * document.aspect}px)` }}><World {...worldProps} editing={false} /></div>
-          <p className="shot-description" aria-label="Preview camera status">{previewCamera.name} · {followShots ? `Shot ${document.shots.indexOf(currentShot) + 1}` : 'Selected camera'} · {source.scene.lensLabel || 'Virtual 35mm sensor'}</p>
+          <p className="shot-description" aria-label="Preview camera status">{previewCamera.name} · {Number(previewFrame.focalLength.toFixed(1))}mm · f/{Number(previewOptics.aperture.toFixed(1))} · {previewOptics.focusDistance.toFixed(2)} m focus · {followShots ? `Shot ${document.shots.indexOf(currentShot) + 1}` : 'Selected camera'}</p>
           <div className="camera-controls">
             <button aria-pressed={followShots} onClick={() => { setPlaying(false); setFollowShots((value) => !value) }}>Follow shot timeline</button>
             <label className="field-label">Selected camera<select aria-label="Active camera" value={activeCamera.id} onChange={(event) => select(`camera:${event.target.value}`)}>
@@ -784,10 +802,22 @@ function Editor({ source, embedded }: { source: Source; embedded: boolean }) {
               <button className="danger" disabled={document.cameras.length <= 1} onClick={removeCamera}>Remove camera</button>
             </div>
             <label className="field-label">Camera name<input maxLength={300} value={activeCamera.name} onChange={(event) => renameCamera(event.target.value)} /></label>
-            <label className="field-label">Aim at character<select aria-label="Aim at character" value="" onChange={(event) => aimCameraAtActor(event.target.value)}>
-              <option value="" disabled>Set aim point at playhead</option>
-              {document.actors.filter((item) => item.kind === 'cast').map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select></label>
+            <label className="field-label">Focal length (mm)<input type="number" min="12" max="200" step="1" value={Number(cameraFrame.focalLength.toFixed(1))} onChange={(event) => {
+              if (event.target.value !== '' && event.target.validity.valid) moveCamera(activeCamera.id, { ...cameraFrame, focalLength: Number(event.target.value) })
+            }} /></label>
+            <label className="field-label">Aperture (f-number)<input type="number" min="0.7" max="64" step="0.1" value={Number(optics.aperture.toFixed(2))}
+              onChange={(event) => {
+                if (event.target.value !== '' && event.target.validity.valid) moveCamera(activeCamera.id, { ...cameraFrame, aperture: event.currentTarget.valueAsNumber })
+              }} /></label>
+            <label className="field-label">Focus distance (m)<input type="number" min="0.21" max="500" step="0.01" value={Number(optics.focusDistance.toFixed(2))}
+              onChange={(event) => {
+                if (event.target.value !== '' && event.target.validity.valid) moveCamera(activeCamera.id, { ...cameraFrame, focusDistance: event.currentTarget.valueAsNumber })
+              }} /></label>
+            <VectorInputs label="Camera rotation" axes={['Pitch', 'Yaw', 'Roll']} min={[-89.9, -180, -180]} max={[89.9, 180, 180]} unit="degrees"
+              value={[cameraAngles[0] * 180 / Math.PI, cameraAngles[1] * 180 / Math.PI, cameraAngles[2] * 180 / Math.PI]}
+              onChange={(angles) => moveCamera(activeCamera.id, rotatePrevisCamera(cameraFrame,
+                [angles[0] * Math.PI / 180, angles[1] * Math.PI / 180, angles[2] * Math.PI / 180]))} />
+            <p className="tool-hint" aria-label="Camera framing guide">Gold: viewing pyramid. Blue: focus at {previewOptics.focusDistance.toFixed(2)} m. Green: near limit {depthOfField.near.toFixed(2)} m. Purple: far limit {depthOfField.far === null ? 'Infinity' : `${depthOfField.far.toFixed(2)} m`}. Limits use a 36mm-wide sensor and 0.03mm circle of confusion; infinite far limits and finite far planes beyond 100 m are not drawn. Camera preview, Camera view, and MP4s simulate lens blur; the editing viewport stays sharp. This is a real-time approximation, not a photorealistic lens or exposure simulation.</p>
             <label className="field-label">Movement end (seconds)<input aria-label="Camera movement end" type="number"
               min={0} max={document.duration} step="0.1" value={movementEndTime} onChange={(event) => {
                 if (event.target.value !== '' && event.target.validity.valid) setMovementEnd(event.currentTarget.valueAsNumber)
@@ -812,7 +842,7 @@ function Editor({ source, embedded }: { source: Source; embedded: boolean }) {
           <div className="panel-heading"><h2>Cast & props</h2><span>{document.actors.length}/100</span></div>
           <div className="add-objects">{(['cast', 'box', 'table', 'chair'] as const).map((kind) => <button key={kind} disabled={document.actors.length >= 100} onClick={() => addObject(kind)}>+ {kind === 'cast' ? 'Character' : kind === 'box' ? 'Prop' : kind}</button>)}</div>
           <label className="field-label">Selected object<select aria-label="Selected object" value={selectedId} onChange={(event) => select(event.target.value)}>
-            <option value={`camera:${activeCamera.id}`}>{activeCamera.name}</option><option value={`target:${activeCamera.id}`}>Camera look-at target</option>
+            <option value={`camera:${activeCamera.id}`}>{activeCamera.name}</option>
             {document.actors.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select></label>
           {actor && actorFrame ? <>
@@ -842,11 +872,7 @@ function Editor({ source, embedded }: { source: Source; embedded: boolean }) {
             }}><option value="stand">Stand</option><option value="walk">Walk</option><option value="run">Run</option><option value="sit">Sit</option></select></label>}
             <button className="danger" onClick={removeSelectedObject}>Remove object</button>
           </> : <>
-            <VectorInputs label="Camera position" value={cameraFrame.position} onChange={(position) => moveCamera(activeCamera.id, { ...cameraFrame, position })} />
-            <VectorInputs label="Look-at target" value={cameraFrame.target} onChange={(target) => moveCamera(activeCamera.id, { ...cameraFrame, target }, true)} />
-            <label className="field-label">Focal length (mm)<input type="number" min="12" max="200" step="1" value={Number(cameraFrame.focalLength.toFixed(1))} onChange={(event) => {
-              if (event.target.value !== '' && event.target.validity.valid) moveCamera(activeCamera.id, { ...cameraFrame, focalLength: Number(event.target.value) })
-            }} /></label>
+            <VectorInputs label="Camera position" value={cameraFrame.position} onChange={(position) => moveCamera(activeCamera.id, translatePrevisCamera(cameraFrame, position))} />
             <label className="field-label">Frame shape<select aria-label="Frame shape" value={document.aspect} onChange={(event) => commit({ ...document, aspect: Number(event.target.value) })}>
               <option value={16 / 9}>16:9</option><option value={9 / 16}>9:16</option><option value={1}>1:1</option>
               {![16 / 9, 9 / 16, 1].includes(document.aspect) && <option value={document.aspect}>Project aspect ratio</option>}

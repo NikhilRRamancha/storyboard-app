@@ -72,13 +72,14 @@ export function planStairTraversal(current: PrevisDocument, motion: z.infer<type
     throw new AiError('Allow more time for the stair action so its waypoints remain distinct.', 422)
   }
   const actorFrames = frames.map((frame) => orientActorFrameAlongPath(frames, frame))
-  const focalLength = sampleCamera(camera.keyframes, start).focalLength
+  const initialCamera = sampleCamera(camera.keyframes, start)
+  const focalLength = initialCamera.focalLength
   const distance = Math.max(
     1.3 * Math.max(actor.scale[0], actor.scale[2]),
     1.4 * actor.scale[1] / Math.tan(previewFov(focalLength, current.aspect) * Math.PI / 360),
   )
   const cameraFrames = actorFrames.map((frame) => ({
-    time: frame.time, focalLength,
+    ...initialCamera, time: frame.time,
     position: [
       frame.position[0] - Math.sin(frame.rotation) * distance,
       frame.position[1] + 0.45 * actor.scale[1],

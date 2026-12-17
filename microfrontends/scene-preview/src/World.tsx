@@ -1,15 +1,23 @@
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Canvas, useThree, type RootState, type ThreeEvent } from '@react-three/fiber'
+import { Canvas, useFrame, useThree, type RootState, type ThreeEvent } from '@react-three/fiber'
 import { Line, OrbitControls, PerspectiveCamera, TransformControls } from '@react-three/drei'
-import { CanvasTexture, Group, Plane, Quaternion, Raycaster, Vector2, Vector3 as ThreeVector3, type PerspectiveCamera as ThreePerspectiveCamera } from 'three'
+import { CanvasTexture, DoubleSide, Euler, Group, PerspectiveCamera as ThreePerspectiveCamera, Plane, Quaternion, Raycaster, Vector2, Vector3 as ThreeVector3 } from 'three'
 import {
-  previsRunLean, previewFov, sampleActor, sampleCamera,
+  cameraRotation, previsRunLean, previewDepthOfField, previewFov, previewFrustum, rotatePrevisCamera, sampleActor, sampleCamera, translatePrevisCamera,
   type ActorFrame, type CameraFrame, type CameraTrack, type PrevisActor, type PrevisDocument, type Vector3,
 } from '../../../shared/previs'
 import { previsPrimitiveCenterY, previsShapeKinds, type PrevisShapeDefinition, type PrevisShapeKind, type PrevisShapePart } from '../../../shared/previs-shapes'
-import { actorAimNodes, nearestAimNode, type AimNode, type ProjectedAimNode } from './aim-snapping'
+import { CameraDepthOfField } from './CameraDepthOfField'
 
 export type PrevisTool = 'select' | 'drag'
+export type PrevisLockedView = 'top' | 'front' | 'right' | 'back' | 'left' | 'bottom'
+
+export function lockedViewAxis(view: PrevisLockedView | null): 'x' | 'y' | 'z' | undefined {
+  if (view === 'top' || view === 'bottom') return 'y'
+  if (view === 'front' || view === 'back') return 'z'
+  if (view === 'left' || view === 'right') return 'x'
+  return undefined
+}
 
 export class PreviewBoundary extends Component<{ children: ReactNode }, { error: string }> {
   state = { error: '' }
@@ -128,13 +136,19 @@ function usePlaneDrag(
   onDraggingChange: (dragging: boolean) => void,
   onMove: (position: Vector3) => void,
   resolvePosition: (position: Vector3) => Vector3 = (position) => position,
+  lockedAxis?: 'x' | 'y' | 'z',
 ) {
+  const invalidate = useThree((state) => state.invalidate)
   const drag = useRef<{ pointerId: number; plane: Plane; offset: ThreeVector3; origin: ThreeVector3; moved: boolean } | null>(null)
   const onPointerDown = (event: ThreeEvent<PointerEvent>) => {
     if (!enabled || !groupRef.current || !isPointerCaptureTarget(event.target)) return
     event.stopPropagation()
     const origin = groupRef.current.position.clone()
-    const plane = new Plane(new ThreeVector3(0, 1, 0), -origin.y)
+    const normal = lockedAxis === 'x' ? new ThreeVector3(1, 0, 0)
+      : lockedAxis === 'z' ? new ThreeVector3(0, 0, 1)
+        : new ThreeVector3(0, 1, 0)
+    const planeOrigin = lockedAxis === 'x' ? origin.x : lockedAxis === 'z' ? origin.z : origin.y
+    const plane = new Plane(normal, -planeOrigin)
     const hit = event.ray.intersectPlane(plane, new ThreeVector3())
     if (!hit) return
     drag.current = { pointerId: event.pointerId, plane, origin, offset: origin.clone().sub(hit), moved: false }
@@ -149,13 +163,14 @@ function usePlaneDrag(
     event.stopPropagation()
     const hit = event.ray.intersectPlane(current.plane, new ThreeVector3())
     if (!hit) return
-    const position: Vector3 = [
-      boundedCoordinate(hit.x + current.offset.x),
-      current.origin.y,
-      boundedCoordinate(hit.z + current.offset.z),
-    ]
+    const position: Vector3 = lockedAxis === 'x'
+      ? [current.origin.x, boundedCoordinate(hit.y + current.offset.y), boundedCoordinate(hit.z + current.offset.z)]
+      : lockedAxis === 'z'
+        ? [boundedCoordinate(hit.x + current.offset.x), boundedCoordinate(hit.y + current.offset.y), current.origin.z]
+        : [boundedCoordinate(hit.x + current.offset.x), current.origin.y, boundedCoordinate(hit.z + current.offset.z)]
     group.position.set(...resolvePosition(position))
     current.moved ||= group.position.distanceTo(current.origin) > 0.03
+    invalidate()
   }
   const onPointerUp = (event: ThreeEvent<PointerEvent>) => {
     const current = drag.current
@@ -284,9 +299,10 @@ export function ShapeBuilderWorld({ onAdd, onError, ...props }: Parameters<typeo
 }
 
 function Actor({
-  actor, time, editing, selected, tool, onSelect, onMove, onDraggingChange,
+  actor, time, editing, selected, tool, lockedView, onSelect, onMove, onDraggingChange,
 }: {
   actor: PrevisActor; time: number; editing: boolean; selected: boolean; tool: PrevisTool
+  lockedView: PrevisLockedView | null
   onSelect: (id: string) => void; onMove: (id: string, frame: ActorFrame) => void; onDraggingChange: (dragging: boolean) => void
 }) {
   const groupRef = useRef<Group>(null)
@@ -305,6 +321,8 @@ function Actor({
     (position) => onMove(actor.id, {
       ...frame, position: [position[0], position[1] - centerOffset, position[2]],
     }),
+    (position) => position,
+    lockedViewAxis(lockedView),
   )
   const content = <group
     ref={attachGroup}
@@ -322,15 +340,16 @@ function Actor({
   </group>
   const showRotation = tool === 'select' && !isCast
   const showTranslation = tool === 'drag'
+  const lockedAxis = lockedViewAxis(lockedView)
   return <>
     {content}
     {editing && selected && transformObject && (showTranslation || showRotation) && <TransformControls
       object={transformObject}
       space="world"
       mode={showRotation ? 'rotate' : 'translate'}
-      showX={showTranslation}
-      showY={showTranslation || showRotation}
-      showZ={showTranslation}
+      showX={showTranslation && lockedAxis !== 'x'}
+      showY={(showTranslation || showRotation) && lockedAxis !== 'y'}
+      showZ={showTranslation && lockedAxis !== 'z'}
       onMouseDown={() => { transformChanged.current = false }}
       onObjectChange={() => { transformChanged.current = true }}
       onMouseUp={() => {
@@ -349,11 +368,12 @@ function Actor({
 }
 
 function CameraMarker({
-  camera, frame, target, selected, tool, aimNodes, onSnapChange, onSelect, onMove, onDraggingChange,
+  camera, frame, selected, tool, lockedView, onSelect, onMove, onDraggingChange,
 }: {
-  camera: CameraTrack; frame: CameraFrame; target: boolean; selected: boolean
-  tool: PrevisTool; aimNodes: AimNode[]; onSnapChange: (id: string | null) => void
-  onSelect: (id: string) => void; onMove: (cameraId: string, frame: CameraFrame, target: boolean) => void; onDraggingChange: (dragging: boolean) => void
+  camera: CameraTrack; frame: CameraFrame; selected: boolean
+  lockedView: PrevisLockedView | null
+  tool: PrevisTool
+  onSelect: (id: string) => void; onMove: (cameraId: string, frame: CameraFrame) => void; onDraggingChange: (dragging: boolean) => void
 }) {
   const groupRef = useRef<Group>(null)
   const [transformObject, setTransformObject] = useState<Group | null>(null)
@@ -361,81 +381,59 @@ function CameraMarker({
     groupRef.current = group
     setTransformObject(group)
   }, [])
-  const viewCamera = useThree((state) => state.camera)
-  const size = useThree((state) => state.size)
   const transformChanged = useRef(false)
   const transformDragging = useRef(false)
-  const id = `${target ? 'target' : 'camera'}:${camera.id}`
-  const resolvePosition = (position: Vector3): Vector3 => {
-    if (!target || !aimNodes.length) return position
-    const projected: ProjectedAimNode[] = aimNodes
-      .filter((node) => Math.hypot(...node.position.map((value, axis) => value - frame.position[axis])) > 0.001)
-      .map((node) => {
-        const point = new ThreeVector3(...node.position).project(viewCamera)
-        return { ...node, screen: [point.x * size.width / 2, point.y * size.height / 2], depth: point.z }
-      })
-    const point = new ThreeVector3(...position).project(viewCamera)
-    const node = nearestAimNode(projected, [point.x * size.width / 2, point.y * size.height / 2])
-    onSnapChange(node?.id ?? null)
-    return node?.position ?? position
-  }
-  const draggingChanged = (dragging: boolean) => {
-    onDraggingChange(dragging)
-    if (!dragging) onSnapChange(null)
-  }
-  const commitPosition = () => {
+  const id = `camera:${camera.id}`
+  const commitTransform = () => {
     const group = groupRef.current
     if (!group) return
     const position: Vector3 = [group.position.x, group.position.y, group.position.z]
-    onMove(camera.id, { ...frame, ...(target ? { target: position } : { position }) }, target)
+    const translated = translatePrevisCamera(frame, position)
+    const rotation = new Euler().setFromQuaternion(group.quaternion, 'YXZ')
+    onMove(camera.id, tool === 'drag' ? translated : rotatePrevisCamera(translated, [rotation.x, rotation.y, rotation.z]))
   }
-  const forward = new ThreeVector3(
-    frame.target[0] - frame.position[0],
-    frame.target[1] - frame.position[1],
-    frame.target[2] - frame.position[2],
-  ).normalize()
-  const orientation = new Quaternion().setFromUnitVectors(new ThreeVector3(0, 0, 1), forward)
+  const rotation = cameraRotation(frame)
   const dragHandlers = usePlaneDrag(
-    groupRef, tool === 'drag', () => onSelect(id), draggingChanged,
-    (position) => onMove(camera.id, { ...frame, ...(target ? { target: position } : { position }) }, target),
-    resolvePosition,
+    groupRef, tool === 'drag', () => onSelect(id), onDraggingChange,
+    (position) => onMove(camera.id, translatePrevisCamera(frame, position)),
+    (position) => position,
+    lockedViewAxis(lockedView),
   )
   const content = <group
     ref={attachGroup}
     name={id}
-    position={target ? frame.target : frame.position}
+    position={frame.position}
+    rotation={[...rotation, 'YXZ']}
     onClick={(event) => { event.stopPropagation(); onSelect(id) }}
     {...(tool === 'drag' ? dragHandlers : {})}
   >
-    {target ? <>
-      <mesh><sphereGeometry args={[0.34, 16, 12]} /><meshBasicMaterial color="#79a8bd" /></mesh>
-      <mesh rotation={[Math.PI / 2, 0, 0]}><ringGeometry args={[0.43, 0.52, 24]} /><meshBasicMaterial color="#79a8bd" side={2} /></mesh>
-    </> : <group quaternion={orientation}>
+    <group>
       <mesh><boxGeometry args={[0.58, 0.38, 0.42]} /><meshStandardMaterial color="#dbb878" /></mesh>
-      <mesh position={[0, 0, 0.3]} rotation={[Math.PI / 2, 0, 0]}>
+      <mesh position={[0, 0, -0.3]} rotation={[Math.PI / 2, 0, 0]}>
         <cylinderGeometry args={[0.16, 0.16, 0.22, 16]} /><meshStandardMaterial color="#f0c867" />
       </mesh>
       <mesh position={[0, 0.26, 0]}><boxGeometry args={[0.22, 0.16, 0.25]} /><meshStandardMaterial color="#dbb878" /></mesh>
-    </group>}
-    <ObjectLabel text={target ? `${camera.name} · aim point` : camera.name} selected={selected} position={[0, 0.55, 0]} />
+    </group>
+    <ObjectLabel text={camera.name} selected={selected} position={[0, 0.55, 0]} />
   </group>
   return <>
     {content}
-    {selected && tool === 'drag' && transformObject && <TransformControls
-      object={transformObject} mode="translate" space="world"
+    {selected && transformObject && <TransformControls
+      object={transformObject} mode={tool === 'drag' ? 'translate' : 'rotate'} space="world"
+      showX={tool === 'select' || lockedViewAxis(lockedView) !== 'x'}
+      showY={tool === 'select' || lockedViewAxis(lockedView) !== 'y'}
+      showZ={tool === 'select' || lockedViewAxis(lockedView) !== 'z'}
       onMouseDown={() => {
-        transformChanged.current = false; transformDragging.current = true; draggingChanged(true)
+        transformChanged.current = false; transformDragging.current = true; onDraggingChange(true)
       }}
       onObjectChange={() => {
         if (!transformDragging.current || !groupRef.current) return
         transformChanged.current = true
-        const group = groupRef.current
-        group.position.set(...resolvePosition([group.position.x, group.position.y, group.position.z]))
       }}
       onMouseUp={() => {
         transformDragging.current = false
-        draggingChanged(false)
-        if (transformChanged.current) { transformChanged.current = false; commitPosition() }
+        onDraggingChange(false)
+        if (transformChanged.current) { transformChanged.current = false; commitTransform() }
       }}
     />}
   </>
@@ -469,27 +467,95 @@ function CameraPath({ camera, duration, active }: { camera: CameraTrack; duratio
   </>
 }
 
+function CameraFrustum({ camera, frame, aspect }: { camera: CameraTrack; frame: CameraFrame; aspect: number }) {
+  const group = useRef<Group>(null)
+  const view = useMemo(() => new ThreePerspectiveCamera(), [])
+  const dimensions = previewFrustum(frame, aspect)
+  const depth = previewDepthOfField(frame)
+  const planes = [
+    { name: 'camera-focus-plane', distance: dimensions.distance, color: '#79a8bd' },
+    { name: 'camera-dof-near', distance: depth.near, color: '#81b99d' },
+    ...(depth.far !== null && depth.far <= 100 ? [{ name: 'camera-dof-far', distance: depth.far, color: '#b59cde' }] : []),
+  ]
+  useFrame(({ scene }) => {
+    if (!group.current) return
+    const cameraMarker = scene.getObjectByName(`camera:${camera.id}`)
+    if (cameraMarker) {
+      view.position.copy(cameraMarker.position)
+      view.quaternion.copy(cameraMarker.quaternion)
+    } else {
+      view.position.set(...frame.position)
+      view.rotation.set(...cameraRotation(frame), 'YXZ')
+    }
+    group.current.position.copy(view.position)
+    group.current.quaternion.copy(view.quaternion)
+  })
+  return <group ref={group} name={`camera-frustum:${camera.id}`} scale={[dimensions.width, dimensions.height, dimensions.distance]}>
+    {([-1, 1] as const).flatMap((x) => ([-1, 1] as const).map((y) => <Line
+      key={`${x}:${y}`} points={[[0, 0, 0], [x / 2, y / 2, -1]]}
+      color="#dbb878" lineWidth={1} transparent opacity={0.22} depthWrite={false} raycast={() => undefined}
+    />))}
+    {planes.map(({ name, distance, color }) => <group key={name}
+      scale={[distance / dimensions.distance, distance / dimensions.distance, distance / dimensions.distance]}>
+      <Line points={[[-0.5, -0.5, -1], [0.5, -0.5, -1], [0.5, 0.5, -1], [-0.5, 0.5, -1], [-0.5, -0.5, -1]]}
+        color={color} lineWidth={1} transparent opacity={0.3} depthWrite={false} raycast={() => undefined} />
+      <mesh position={[0, 0, -1]} name={name} raycast={() => undefined}>
+        <planeGeometry args={[1, 1]} />
+        <meshBasicMaterial color={color} transparent opacity={name === 'camera-focus-plane' ? 0.1 : 0.035}
+          side={DoubleSide} depthWrite={false} />
+      </mesh>
+    </group>)}
+  </group>
+}
+
 function ShotCamera({ camera, aspect, time }: { camera: CameraTrack; aspect: number; time: number }) {
-  const cameraRef = useRef<ThreePerspectiveCamera>(null)
-  const invalidate = useThree((state) => state.invalidate)
   const frame = sampleCamera(camera.keyframes, time)
+  return <PerspectiveCamera makeDefault position={frame.position} rotation={[...cameraRotation(frame), 'YXZ']}
+    fov={previewFov(frame.focalLength, aspect)} near={0.1} far={300} />
+}
+
+function LockedViewCamera({ view }: { view: PrevisLockedView }) {
+  const camera = useThree((state) => state.camera)
+  const invalidate = useThree((state) => state.invalidate)
   useEffect(() => {
-    cameraRef.current?.lookAt(...frame.target)
+    const previousPosition = camera.position.clone()
+    const previousQuaternion = camera.quaternion.clone()
+    const previousUp = camera.up.clone()
+    const target = new ThreeVector3(0, 1, 0)
+    if (view === 'top') {
+      camera.position.set(0, 20, 0)
+      camera.up.set(0, 0, -1)
+      target.set(0, 0, 0)
+    } else if (view === 'bottom') {
+      camera.position.set(0, -20, 0)
+      camera.up.set(0, 0, 1)
+      target.set(0, 0, 0)
+    } else if (view === 'front') camera.position.set(0, 1, 18)
+    else if (view === 'back') camera.position.set(0, 1, -18)
+    else if (view === 'right') camera.position.set(18, 1, 0)
+    else camera.position.set(-18, 1, 0)
+    if (view !== 'top' && view !== 'bottom') camera.up.set(0, 1, 0)
+    camera.lookAt(target)
+    camera.updateProjectionMatrix()
     invalidate()
-  }, [frame.target, invalidate])
-  return <PerspectiveCamera ref={cameraRef} makeDefault position={frame.position} fov={previewFov(frame.focalLength, aspect)} near={0.1} far={300} />
+    return () => {
+      camera.position.copy(previousPosition)
+      camera.quaternion.copy(previousQuaternion)
+      camera.up.copy(previousUp)
+      invalidate()
+    }
+  }, [camera, invalidate, view])
+  return null
 }
 
 function Stage({
-  document, time, editing, selectedId, activeCameraId, previewCameraId, tool, showCameras, onSelect, onMoveActor, onMoveCamera,
+  document, time, editing, selectedId, activeCameraId, previewCameraId, tool, lockedView, showCameras, onSelect, onMoveActor, onMoveCamera, onCameraFrame,
 }: {
-  document: PrevisDocument; time: number; editing: boolean; selectedId: string; activeCameraId: string; previewCameraId?: string; tool: PrevisTool; showCameras: boolean
-  onSelect: (id: string) => void; onMoveActor: (id: string, frame: ActorFrame) => void; onMoveCamera: (cameraId: string, frame: CameraFrame, target: boolean) => void
+  document: PrevisDocument; time: number; editing: boolean; selectedId: string; activeCameraId: string; previewCameraId?: string; tool: PrevisTool; lockedView?: PrevisLockedView | null; showCameras: boolean
+  onSelect: (id: string) => void; onMoveActor: (id: string, frame: ActorFrame) => void; onMoveCamera: (cameraId: string, frame: CameraFrame) => void
+  onCameraFrame?: (canvas: HTMLCanvasElement) => void
 }) {
   const [dragging, setDragging] = useState(false)
-  const [snappedNodeId, setSnappedNodeId] = useState<string | null>(null)
-  const aimNodes = editing && showCameras && tool === 'drag'
-    ? actorAimNodes(document.actors, time) : []
   const activeCamera = document.cameras.find((item) => item.id === (previewCameraId ?? activeCameraId)) ?? document.cameras[0]
   return <>
     <color attach="background" args={['#15171e']} />
@@ -498,34 +564,30 @@ function Stage({
     <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow><planeGeometry args={[24, 24]} /><meshStandardMaterial color="#282c36" /></mesh>
     <mesh position={[0, 1.5, -7]}><boxGeometry args={[20, 3, 0.12]} /><meshStandardMaterial color="#343946" /></mesh>
     {editing && <gridHelper args={[24, 24, '#69604e', '#3e4350']} position={[0, 0.015, 0]} />}
-    {document.actors.map((actor) => <Actor key={actor.id} actor={actor} time={time} editing={editing}
+    {document.actors.map((actor) => <Actor key={actor.id} actor={actor} time={time} editing={editing} lockedView={lockedView ?? null}
       selected={selectedId === actor.id} tool={tool} onSelect={onSelect} onMove={onMoveActor} onDraggingChange={setDragging} />)}
-    {editing && showCameras ? <>
+    {editing && showCameras && <>
+      <CameraFrustum camera={activeCamera} frame={sampleCamera(activeCamera.keyframes, time)} aspect={document.aspect} />
       {document.cameras.map((camera) => {
         const frame = sampleCamera(camera.keyframes, time)
-        const color = camera.id === activeCameraId ? '#dbb878' : '#777b86'
         return <group key={camera.id}>
           <CameraPath camera={camera} duration={document.duration} active={camera.id === activeCameraId} />
-          <CameraMarker camera={camera} frame={frame} target={false} selected={selectedId === `camera:${camera.id}`} tool={tool} aimNodes={[]} onSnapChange={setSnappedNodeId} onSelect={onSelect} onMove={onMoveCamera} onDraggingChange={setDragging} />
-          <CameraMarker camera={camera} frame={frame} target selected={selectedId === `target:${camera.id}`} tool={tool} aimNodes={aimNodes} onSnapChange={setSnappedNodeId} onSelect={onSelect} onMove={onMoveCamera} onDraggingChange={setDragging} />
-          <Line points={[frame.position, frame.target]} color={color} lineWidth={1} />
+          <CameraMarker camera={camera} frame={frame} selected={selectedId === `camera:${camera.id}`} tool={tool}
+            lockedView={lockedView ?? null} onSelect={onSelect} onMove={onMoveCamera} onDraggingChange={setDragging} />
         </group>
       })}
-      {selectedId === `target:${activeCameraId}` && aimNodes.map((node) => <group key={node.id} position={node.position}>
-        <mesh name={`aim-node:${node.id}`} renderOrder={10} raycast={() => undefined}>
-          <sphereGeometry args={[node.id === snappedNodeId ? 0.12 : 0.075, 12, 8]} />
-          <meshBasicMaterial color={node.id === snappedNodeId ? '#dbb878' : '#79a8bd'} depthTest={false} depthWrite={false} />
-        </mesh>
-        {node.id === snappedNodeId && <ObjectLabel text={node.label} selected position={[0, 0.3, 0]} />}
-      </group>)}
-      <OrbitControls enabled={!dragging} makeDefault minDistance={2} maxDistance={50} maxPolarAngle={Math.PI / 2.02} target={[0, 1, 0]} />
-    </> : editing
-      ? <OrbitControls enabled={!dragging} makeDefault minDistance={2} maxDistance={50} maxPolarAngle={Math.PI / 2.02} target={[0, 1, 0]} />
-      : <ShotCamera camera={activeCamera} aspect={document.aspect} time={time} />}
+    </>}
+    {!editing && <>
+      <ShotCamera camera={activeCamera} aspect={document.aspect} time={time} />
+      <CameraDepthOfField frame={sampleCamera(activeCamera.keyframes, time)} onFirstFrame={onCameraFrame} />
+    </>}
+    {editing && (lockedView
+      ? <LockedViewCamera view={lockedView} />
+      : <OrbitControls enabled={!dragging} makeDefault minDistance={2} maxDistance={50} maxPolarAngle={Math.PI / 2.02} target={[0, 1, 0]} />)}
   </>
 }
 
-export function World({ onCanvasReady, ...props }: Omit<Parameters<typeof Stage>[0], 'editing' | 'showCameras'> & {
+export function World({ onCanvasReady, ...props }: Omit<Parameters<typeof Stage>[0], 'editing' | 'showCameras' | 'onCameraFrame'> & {
   editing?: boolean; onCanvasReady?: (canvas: HTMLCanvasElement) => void; showCameras?: boolean
 }) {
   const { showCameras = true } = props
@@ -537,9 +599,8 @@ export function World({ onCanvasReady, ...props }: Omit<Parameters<typeof Stage>
     dpr={onCanvasReady ? 1 : [1, 1.5]}
     camera={{ position: [9, 8, 12], fov: 45, near: 0.1, far: 300 }}
     gl={{ preserveDrawingBuffer: Boolean(onCanvasReady) }}
-    onCreated={({ gl }) => onCanvasReady?.(gl.domElement)}
     fallback={<p className="previs-error" role="alert">WebGL is unavailable. Enable hardware acceleration or try another browser.</p>}
   >
-    <Stage {...props} showCameras={showCameras} editing={props.editing ?? true} />
+    <Stage {...props} showCameras={showCameras} editing={props.editing ?? true} onCameraFrame={onCanvasReady} />
   </Canvas></PreviewBoundary>
 }

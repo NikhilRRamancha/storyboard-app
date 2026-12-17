@@ -525,6 +525,7 @@ export const scriptImportJobs = pgTable('script_import_jobs', {
   targetScriptId: uuid('target_script_id').references(() => scripts.id, { onDelete: 'cascade' }),
   projectTitle: varchar('project_title', { length: 200 }).notNull(),
   projectType: varchar('project_type', { length: 20 }).notNull(),
+  aiVideo: boolean('ai_video').notNull().default(false),
   episodeSubtitle: varchar('episode_subtitle', { length: 200 }).notNull().default(''),
   sourceText: text('source_text').notNull(),
   parsedScenes: jsonb('parsed_scenes').$type<unknown[]>().notNull().default([]),

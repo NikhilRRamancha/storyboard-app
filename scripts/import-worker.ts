@@ -131,7 +131,7 @@ async function main() {
           if (!runtimeSeconds) throw new Error('Invalid project type.')
           const [created] = await tx.insert(scripts).values({
             ownerUserId: current.userId, workspaceId: current.workspaceId, title: current.projectTitle,
-            projectType: current.projectType, runtimeSeconds,
+            projectType: current.projectType, aiVideo: current.aiVideo, runtimeSeconds,
           }).returning({ id: scripts.id })
           scriptId = created.id
         }

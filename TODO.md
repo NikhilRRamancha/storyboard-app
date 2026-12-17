@@ -29,7 +29,8 @@
 
 - [x] Add multiple named cameras per scene, select the active camera for preview/export, and apply built-in camera movement presets.
   - [x] Assign cameras and framing notes to a continuous Previs shot track, edit cut times, and follow the shots during playback/export; limit camera presets to an editable time interval.
-- [x] Let writers directly drag scene objects, shape-builder parts, camera positions, and camera aim points in the 3D workspace, with a directional camera path guide and magnetic aim nodes on characters and props. Keep Select/Drag rotation, movement, and keyboard controls consistent between Previs and the shape builder.
+- [x] Let writers directly drag scene objects, shape-builder parts, and camera positions in the 3D workspace, with a directional camera path guide. Keep Select/Drag rotation, movement, and keyboard controls consistent between Previs and the shape builder. Camera aim-point markers and magnetic target controls were intentionally replaced by camera rotation settings.
+  - [x] Set camera pitch/yaw/roll, focus distance, and aperture independently; show live focus and near/far depth-of-field guides while preserving saved camera directions. Render lens-based depth-of-field blur in camera previews, Camera view, and MP4 exports while keeping the editing viewport sharp.
 - [ ] Let writers describe camera framing, movement, and transitions for each clip.
 - [x] Provide a visual shot preview or storyboard so writers can review camera plans.
 - [ ] Let writers revise and approve each clip's visual plan before generating assets.

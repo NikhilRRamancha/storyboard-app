@@ -5,6 +5,7 @@ import { projectPath, projectSettingsPath } from '../lib/routes'
 import { useWorkspacePage } from './workspace-context'
 import { WorkspacePicker } from '../components/WorkspaceSelection'
 import { useWorkspaceSelection } from '../lib/workspace-selection'
+import { projectFormatLabel } from '../../shared/project-formats'
 
 export function ProjectsPage() {
   const { scripts, loadError, importJobsError, importCleanupError, visibleImportJobs, isLoading, openCreateProject, updateImportJob, navigateTo, openScript, deleteProject } = useWorkspacePage()
@@ -45,7 +46,7 @@ export function ProjectsPage() {
             <article className="project-list-card" key={item.id}>
               <button className="project-list-item" disabled={item.isOwner === false && !item.canViewProject} onClick={() => openScript(item.id)}>
                 <span className="project-list-topline">
-                  <span>{item.projectType.toUpperCase()}{item.aiVideo ? ' (AI)' : ''}</span>
+                  <span>{projectFormatLabel(item.projectType as 'movie' | 'reel' | 'drama', Boolean(item.aiVideo)).toUpperCase()}</span>
                   <span>{item.projectType === 'drama' ? `${formatTime(item.runtimeSeconds)} / episode` : `${formatTime(item.runtimeSeconds)} runtime`}</span>
                 </span>
                 <strong>{item.title}</strong>

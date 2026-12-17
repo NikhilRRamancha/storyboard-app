@@ -3,8 +3,8 @@ import { once } from 'node:events'
 import { createServer, request as httpRequest } from 'node:http'
 import test from 'node:test'
 import {
-  cameraMovementFrames, cameraMovementInterval, createPrevisDocument, loadPrevisDraft, movePrevisCut, orientActorFrameAlongPath, previsDocumentSchema,
-  previsAiEditRequestSchema, previsAiShapeEditRequestSchema, previsMessageSchema, previsStorageKey, previewFov, programCameraAtTime, removePrevisShot, sampleActor, sampleCamera, savePrevisDraft, shotAtTime, splitPrevisShot, upsertFrame,
+  cameraFrameSchema, cameraMovementFrames, cameraMovementInterval, cameraOptics, cameraRotation, createPrevisDocument, loadPrevisDraft, movePrevisCut, orientActorFrameAlongPath, previsDocumentSchema,
+  previsAiEditRequestSchema, previsAiShapeEditRequestSchema, previsMessageSchema, previsStorageKey, previewBlurParameters, previewDepthOfField, previewFov, previewFrustum, programCameraAtTime, removePrevisShot, rotatePrevisCamera, sampleActor, sampleCamera, savePrevisDraft, shotAtTime, splitPrevisShot, translatePrevisCamera, upsertFrame,
   type ActorFrame, type CameraFrame, type PrevisScene, type Vector3,
 } from '../shared/previs'
 import { resolvePrevisUrl, toPrevisScene } from '../src/lib/previs'
@@ -250,6 +250,112 @@ test('magnetic aiming chooses the nearest visible screen-space node within twent
   assert.equal(nearestAimNode([far, near, hidden], [0, 0])?.id, 'near')
   assert.equal(nearestAimNode([makeNode('edge', [20, 0])], [0, 0])?.id, 'edge')
   assert.equal(nearestAimNode([makeNode('back', [0, 0], 0.8), makeNode('front', [0, 0], 0.1)], [0, 0])?.id, 'front')
+})
+
+test('camera framing guide matches the lens and aspect and retains legacy focus distances', () => {
+  const frame: CameraFrame = { time: 0, position: [1, 2, 10], target: [1, 2, 0], focalLength: 50 }
+  const wide = previewFrustum(frame, 16 / 9)
+  assert.equal(wide.distance, 10)
+  assert.ok(Math.abs(wide.width - 7.2) < 1e-10)
+  assert.ok(Math.abs(wide.height - 4.05) < 1e-10)
+  const portrait = previewFrustum(frame, 9 / 16)
+  assert.ok(Math.abs(portrait.width - wide.width) < 1e-10)
+  assert.ok(Math.abs(portrait.width / portrait.height - 9 / 16) < 1e-10)
+  const telephoto = previewFrustum({ ...frame, focalLength: 100 }, 16 / 9)
+  assert.ok(Math.abs(telephoto.width - wide.width / 2) < 1e-10)
+  const vertical = previewFrustum({ ...frame, target: [1, 22, 10] }, 16 / 9)
+  assert.equal(vertical.distance, 20)
+  assert.ok(Math.abs(vertical.width - wide.width * 2) < 1e-10)
+  const moving = sampleCamera([frame, { ...frame, time: 10, position: [1, 2, 30], focalLength: 150 }], 5)
+  const midShot = previewFrustum(moving, 16 / 9)
+  assert.equal(midShot.distance, 20)
+  assert.ok(Math.abs(midShot.width - 7.2) < 1e-10)
+})
+
+test('camera optics persist independently from direction and legacy frames remain readable', () => {
+  const legacy: CameraFrame = { time: 0, position: [0, 0, 10], target: [0, 0, 0], focalLength: 50 }
+  assert.deepEqual(cameraFrameSchema.parse(legacy), legacy)
+  assert.deepEqual(cameraOptics(legacy), { focusDistance: 10, aperture: 2.8 })
+  const frame = { ...legacy, focusDistance: 5, aperture: 4, roll: 0.3 }
+  assert.equal(previewFrustum(frame, 16 / 9).distance, 5)
+  assert.equal(previewFrustum({ ...frame, target: [0, 0, -50], focalLength: 100 }, 16 / 9).distance, 5)
+  const draft = createPrevisDocument(scene)
+  draft.cameras[0].keyframes = [frame]
+  let saved = ''
+  savePrevisDraft({ setItem: (_key, value) => { saved = value } }, 'optics-test', draft)
+  assert.deepEqual(loadPrevisDraft({ getItem: () => saved }, 'optics-test')?.cameras[0].keyframes, [frame])
+  for (const patch of [{ focusDistance: 0 }, { focusDistance: 501 }, { aperture: 0.6 }, { aperture: 65 }, { roll: Infinity }]) {
+    assert.equal(cameraFrameSchema.safeParse({ ...frame, ...patch }).success, false)
+  }
+})
+
+test('depth-of-field limits depend on aperture, focus and focal length and handle infinity', () => {
+  const frame: CameraFrame = { time: 0, position: [0, 0, 10], target: [0, 0, 0], focalLength: 50, focusDistance: 5, aperture: 2.8 }
+  const depth = previewDepthOfField(frame)
+  assert.ok(Math.abs(depth.hyperfocal - 29.8119047619) < 1e-8)
+  assert.ok(depth.near > 4.28 && depth.near < 4.30)
+  assert.ok(depth.far !== null && depth.far > 5.99 && depth.far < 6.01)
+  const stoppedDown = previewDepthOfField({ ...frame, aperture: 8 })
+  assert.ok(stoppedDown.near < depth.near)
+  assert.ok(stoppedDown.far !== null && depth.far !== null && stoppedDown.far > depth.far)
+  const longLens = previewDepthOfField({ ...frame, focalLength: 100 })
+  assert.ok(longLens.near > depth.near)
+  assert.ok(longLens.far !== null && depth.far !== null && longLens.far < depth.far)
+  const hyperfocal = previewDepthOfField({ ...frame, focusDistance: depth.hyperfocal })
+  assert.equal(hyperfocal.far, null)
+  assert.ok(Math.abs(hyperfocal.near - depth.hyperfocal / 2) < 1e-8)
+  assert.equal(previewDepthOfField({ ...frame, focusDistance: 100 }).far, null)
+  const close = previewDepthOfField({ ...frame, focalLength: 200, focusDistance: 0.21, aperture: 64 })
+  assert.ok(Number.isFinite(close.near) && close.near > 0 && close.near < 0.21)
+  assert.ok(close.far !== null && Number.isFinite(close.far) && close.far > 0.21)
+})
+
+test('rendered lens blur matches the depth-of-field limits and scales with physical optics', () => {
+  const frame: CameraFrame = { time: 0, position: [0, 0, 10], target: [0, 0, 0], focalLength: 85, focusDistance: 2, aperture: 2.8 }
+  const { focusDistance, blurScale } = previewBlurParameters(frame)
+  const radius = (distance: number) => blurScale * Math.abs(distance - focusDistance) / distance
+  assert.equal(radius(focusDistance), 0)
+  const depth = previewDepthOfField(frame)
+  assert.ok(depth.far !== null)
+  // Both guide limits correspond to a 0.03mm blur diameter on the 36mm sensor.
+  for (const limit of [depth.near, depth.far]) {
+    assert.ok(Math.abs(radius(limit) - 0.00003 / (2 * 0.036)) < 1e-12)
+  }
+  const stoppedDown = previewBlurParameters({ ...frame, aperture: 5.6 })
+  assert.equal(stoppedDown.blurScale, blurScale / 2)
+  assert.ok(previewBlurParameters({ ...frame, focalLength: 100 }).blurScale > blurScale)
+  assert.ok(previewBlurParameters({ ...frame, focusDistance: 5 }).blurScale < blurScale)
+  const { focusDistance: _focus, aperture: _aperture, ...legacy } = frame
+  assert.deepEqual(previewBlurParameters(legacy), previewBlurParameters({ ...legacy, focusDistance: 10, aperture: 2.8 }))
+  const closest = previewBlurParameters({ ...frame, focalLength: 200, focusDistance: 0.21, aperture: 0.7 })
+  assert.ok(Number.isFinite(closest.blurScale) && closest.blurScale > 0)
+})
+
+test('camera translations and rotations preserve independent optics and presets retain them', () => {
+  const frame: CameraFrame = { time: 0, position: [0, 0, 10], target: [0, 0, 0], focalLength: 50, focusDistance: 5, aperture: 4, roll: 0.2 }
+  const moved = translatePrevisCamera(frame, [3, 2, 8])
+  assert.deepEqual(moved.target, [3, 2, -2])
+  assert.deepEqual(cameraRotation(moved), cameraRotation(frame))
+  const rotation: Vector3 = [Math.PI / 6, Math.PI / 2, -Math.PI / 4]
+  const rotated = rotatePrevisCamera(moved, rotation)
+  cameraRotation(rotated).forEach((value, axis) => assert.ok(Math.abs(value - rotation[axis]) < 1e-10))
+  assert.deepEqual(rotated.position, moved.position)
+  assert.equal(rotated.focusDistance, 5)
+  assert.equal(rotated.aperture, 4)
+  for (const movement of ['static', 'dolly-in', 'dolly-out', 'pan-left', 'pan-right', 'track-left', 'track-right'] as const) {
+    for (const keyframe of cameraMovementFrames(movement, frame, 0, 10)) {
+      assert.equal(keyframe.focusDistance, 5)
+      assert.equal(keyframe.aperture, 4)
+      assert.equal(keyframe.roll, 0.2)
+    }
+  }
+  const sampled = sampleCamera([frame, { ...frame, time: 10, focusDistance: 15, aperture: 8, roll: 0.6 }], 5)
+  assert.equal(sampled.focusDistance, 10)
+  assert.equal(sampled.aperture, 6)
+  assert.ok(Math.abs((sampled.roll ?? 0) - 0.4) < 1e-10)
+  const wrapped = sampleCamera([{ ...frame, roll: 170 * Math.PI / 180 }, { ...frame, time: 10, roll: -170 * Math.PI / 180 }], 5)
+  assert.ok(Math.abs((wrapped.roll ?? 0) - Math.PI) < 1e-10)
+  assert.deepEqual(frame.target, [0, 0, 0])
 })
 
 test('Select arrow shortcuts rotate in ten-degree increments without moving objects', () => {
